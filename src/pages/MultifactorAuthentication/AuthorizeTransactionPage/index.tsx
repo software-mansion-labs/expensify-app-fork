@@ -1,5 +1,4 @@
 import ActivityIndicator from '@components/ActivityIndicator';
-import FullPageOfflineBlockingView from '@components/BlockingViews/FullPageOfflineBlockingView';
 import HeaderWithBackButton from '@components/HeaderWithBackButton';
 import {AuthorizeTransactionCancelConfirmModal} from '@components/MultifactorAuthentication/components/Modals';
 import ScenarioConfigs from '@components/MultifactorAuthentication/config/scenarios';
@@ -8,6 +7,7 @@ import {useMultifactorAuthentication} from '@components/MultifactorAuthenticatio
 import ScreenWrapper from '@components/ScreenWrapper';
 
 import useLocalize from '@hooks/useLocalize';
+import useNetworkWithOfflineStatus from '@hooks/useNetworkWithOfflineStatus';
 import useOnyx from '@hooks/useOnyx';
 import useThemeStyles from '@hooks/useThemeStyles';
 
@@ -49,6 +49,7 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
 
     const styles = useThemeStyles();
     const {translate} = useLocalize();
+    const {isOffline} = useNetworkWithOfflineStatus();
 
     const [isDenyingTransaction, setIsDenyingTransaction] = useState(false);
     const [denyOutcomeScreen, setDenyOutcomeScreen] = useState<React.ReactElement | null>(null);
@@ -104,7 +105,14 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
     };
 
     if (denyOutcomeScreen) {
-        return <ScreenWrapper testID={MultifactorAuthenticationScenarioAuthorizeTransactionPage.displayName}>{denyOutcomeScreen}</ScreenWrapper>;
+        return (
+            <ScreenWrapper
+                testID={MultifactorAuthenticationScenarioAuthorizeTransactionPage.displayName}
+                shouldShowOfflineIndicator={false}
+            >
+                {denyOutcomeScreen}
+            </ScreenWrapper>
+        );
     }
 
     // This will briefly be true after the transaction deny call has succeeded and Onyx has removed the transaction
@@ -115,7 +123,10 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
             addBreadcrumb('Transaction unavailable', {transactionID}, 'warning');
         }
         return (
-            <ScreenWrapper testID={MultifactorAuthenticationScenarioAuthorizeTransactionPage.displayName}>
+            <ScreenWrapper
+                testID={MultifactorAuthenticationScenarioAuthorizeTransactionPage.displayName}
+                shouldShowOfflineIndicator={false}
+            >
                 <HeaderWithBackButton
                     title={translate('multifactorAuthentication.reviewTransaction.reviewTransaction')}
                     onBackButtonPress={() => {
@@ -137,37 +148,38 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
                 onBackButtonPress={showConfirmModal}
                 shouldShowBackButton
             />
-            <FullPageOfflineBlockingView>
-                <View style={[styles.flex1, styles.flexColumn, styles.justifyContentBetween]}>
-                    <MultifactorAuthenticationAuthorizeTransactionContent
-                        transaction={transaction}
-                        title={translate('multifactorAuthentication.reviewTransaction.pleaseReview')}
-                        description={translate('multifactorAuthentication.reviewTransaction.requiresYourReview')}
+            {/* Offline, the transaction stays readable and the offline indicator explains the disabled decision. */}
+            <View style={[styles.flex1, styles.flexColumn, styles.justifyContentBetween]}>
+                <MultifactorAuthenticationAuthorizeTransactionContent
+                    transaction={transaction}
+                    title={translate('multifactorAuthentication.reviewTransaction.pleaseReview')}
+                    description={translate('multifactorAuthentication.reviewTransaction.requiresYourReview')}
+                />
+                <MultifactorAuthenticationAuthorizeTransactionActions
+                    isLoading={isDenyingTransaction}
+                    style={[styles.flexRow, styles.gap2]}
+                >
+                    <MultifactorAuthenticationAuthorizeTransactionActions.DenyButton
+                        text={translate('multifactorAuthentication.reviewTransaction.deny')}
+                        onPress={onDenyTransaction}
+                        sentryLabel={CONST.SENTRY_LABEL.MULTIFACTOR_AUTHENTICATION.AUTHORIZE_TRANSACTION_DENY}
+                        style={styles.flex1}
+                        isDisabled={isOffline}
                     />
-                    <MultifactorAuthenticationAuthorizeTransactionActions
-                        isLoading={isDenyingTransaction}
-                        style={[styles.flexRow, styles.gap2]}
-                    >
-                        <MultifactorAuthenticationAuthorizeTransactionActions.DenyButton
-                            text={translate('multifactorAuthentication.reviewTransaction.deny')}
-                            onPress={onDenyTransaction}
-                            sentryLabel={CONST.SENTRY_LABEL.MULTIFACTOR_AUTHENTICATION.AUTHORIZE_TRANSACTION_DENY}
-                            style={styles.flex1}
-                        />
-                        <MultifactorAuthenticationAuthorizeTransactionActions.AuthorizeButton
-                            text={translate('multifactorAuthentication.reviewTransaction.approve')}
-                            onPress={onApproveTransaction}
-                            sentryLabel={CONST.SENTRY_LABEL.MULTIFACTOR_AUTHENTICATION.AUTHORIZE_TRANSACTION_APPROVE}
-                            style={styles.flex1}
-                        />
-                    </MultifactorAuthenticationAuthorizeTransactionActions>
-                    <AuthorizeTransactionCancelConfirmModal
-                        isVisible={isConfirmModalVisible}
-                        onConfirm={confirmBackOut}
-                        onCancel={hideConfirmModal}
+                    <MultifactorAuthenticationAuthorizeTransactionActions.AuthorizeButton
+                        text={translate('multifactorAuthentication.reviewTransaction.approve')}
+                        onPress={onApproveTransaction}
+                        sentryLabel={CONST.SENTRY_LABEL.MULTIFACTOR_AUTHENTICATION.AUTHORIZE_TRANSACTION_APPROVE}
+                        style={styles.flex1}
+                        isDisabled={isOffline}
                     />
-                </View>
-            </FullPageOfflineBlockingView>
+                </MultifactorAuthenticationAuthorizeTransactionActions>
+                <AuthorizeTransactionCancelConfirmModal
+                    isVisible={isConfirmModalVisible}
+                    onConfirm={confirmBackOut}
+                    onCancel={hideConfirmModal}
+                />
+            </View>
         </ScreenWrapper>
     );
 }
