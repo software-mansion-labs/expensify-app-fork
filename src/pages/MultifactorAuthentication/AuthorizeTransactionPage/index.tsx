@@ -60,6 +60,13 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
     const {executeScenario} = useMultifactorAuthentication();
 
     const onSilentlyDenyTransaction = () => {
+        // The modal hides offline, so this only catches a confirm that lands before it does. Nothing is sent then,
+        // so leaving makes no decision and the review comes back once online.
+        if (isOffline) {
+            addBreadcrumb('Offline back-navigation (no deny sent)', {transactionID}, 'warning');
+            Navigation.closeRHPFlow();
+            return;
+        }
         addBreadcrumb('Silent deny (user canceled flow)', {transactionID}, 'warning');
         fireAndForgetDenyTransaction({transactionID});
         Navigation.closeRHPFlow();
@@ -175,7 +182,8 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
                     />
                 </MultifactorAuthenticationAuthorizeTransactionActions>
                 <AuthorizeTransactionCancelConfirmModal
-                    isVisible={isConfirmModalVisible}
+                    // It promises a deny, which can't be sent offline.
+                    isVisible={isConfirmModalVisible && !isOffline}
                     onConfirm={confirmBackOut}
                     onCancel={hideConfirmModal}
                 />

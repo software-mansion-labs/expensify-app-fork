@@ -224,17 +224,17 @@ function useNavigateToForcedTransactionReview() {
             return;
         }
 
-        for (const {kind, transactionID} of reviewsToShow) {
-            const config = FORCED_REVIEW_CONFIG[kind];
-            Log.info(`${config.logPrefix} Effect triggered for transaction`, undefined, {transactionID});
-            addBreadcrumb(config, 'Transaction detected in queue', {transactionID});
-        }
-
         if (isOffline) {
             for (const {kind, transactionID} of reviewsToShow) {
                 addBreadcrumb(FORCED_REVIEW_CONFIG[kind], 'Skipped - offline', {transactionID});
             }
             return;
+        }
+
+        for (const {kind, transactionID} of reviewsToShow) {
+            const config = FORCED_REVIEW_CONFIG[kind];
+            Log.info(`${config.logPrefix} Effect triggered for transaction`, undefined, {transactionID});
+            addBreadcrumb(config, 'Transaction detected in queue', {transactionID});
         }
 
         if (isCurrentlyActingOnReview) {
