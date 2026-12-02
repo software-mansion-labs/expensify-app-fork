@@ -1,9 +1,10 @@
 import {useActionListContext} from '@pages/inbox/ActionListContext';
+import getNewestEndScrollOffset from '@pages/inbox/report/ReportActionsList/getNewestEndScrollOffset';
 
 import type {ReportScrollManagerData, ScrollToIndexOptions} from './types';
 
 function useReportScrollManager(): ReportScrollManagerData {
-    const {getListRef} = useActionListContext();
+    const {getListRef, keyboardInsetRef} = useActionListContext();
 
     /**
      * Scroll to the provided index. `isEditing` is accepted for signature parity with the web
@@ -25,6 +26,13 @@ function useReportScrollManager(): ReportScrollManagerData {
     const scrollToBottom = () => {
         const listRef = getListRef();
         if (!listRef?.current) {
+            return;
+        }
+
+        // While the keyboard is open the newest end isn't at offset 0 on every platform, and index 0 would land behind the keyboard.
+        const newestEndOffset = getNewestEndScrollOffset(keyboardInsetRef.current);
+        if (newestEndOffset !== 0) {
+            listRef.current.scrollToOffset({offset: newestEndOffset, animated: false});
             return;
         }
 

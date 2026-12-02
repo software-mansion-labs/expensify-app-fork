@@ -1,0 +1,26 @@
+diff --git a/node_modules/react-native-keyboard-controller/src/components/KeyboardAvoidingView/index.tsx b/node_modules/react-native-keyboard-controller/src/components/KeyboardAvoidingView/index.tsx
+--- a/node_modules/react-native-keyboard-controller/src/components/KeyboardAvoidingView/index.tsx
++++ b/node_modules/react-native-keyboard-controller/src/components/KeyboardAvoidingView/index.tsx
+@@ -166,7 +166,21 @@
+ 
+     const animatedStyle = useAnimatedStyle(() => {
+       if (!enabled) {
+-        return {};
++        // Reset what the enabled branches set. Returning `{}` would leave the last values applied, so a view disabled
++        // while the keyboard is open would keep its keyboard padding.
++        switch (behavior) {
++          case "position":
++            return { bottom: 0 };
++
++          case "padding":
++            return { paddingBottom: 0 };
++
++          case "translate-with-padding":
++            return { paddingTop: 0, transform: [{ translateY: 0 }] };
++
++          default:
++            return {};
++        }
+       }
+ 
+       const bottom = interpolateToRelativeKeyboardHeight(

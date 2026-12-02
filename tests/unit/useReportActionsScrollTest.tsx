@@ -208,6 +208,7 @@ function buildParams(overrides: Partial<ScrollParams> = {}): ScrollParams {
 function buildActionListContextValue() {
     return {
         scrollOffsetRef: mockScrollOffsetRef,
+        keyboardInsetRef: {current: 0},
         scrollMetricsSV: makeMutable({offset: 0, distanceToOldestEnd: 0, distanceToNewestEnd: 0, viewportHeight: 0}),
         syncScrollSharedValues: () => {},
         collapsedHeaderHeightSV: makeMutable(0),

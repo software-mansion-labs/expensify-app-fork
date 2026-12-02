@@ -1,0 +1,82 @@
+diff --git a/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/useChatKeyboard/index.ios.ts b/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/useChatKeyboard/index.ios.ts
+--- a/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/useChatKeyboard/index.ios.ts
++++ b/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/useChatKeyboard/index.ios.ts
+@@ -1,6 +1,8 @@
+-import { useSharedValue } from "react-native-reanimated";
++import { useEffect } from "react";
++import { runOnUI, useSharedValue } from "react-native-reanimated";
+ 
+ import { useKeyboardHandler } from "../../../hooks";
++import { KeyboardController } from "../../../module";
+ import useScrollState from "../../hooks/useScrollState";
+ 
+ import {
+@@ -60,6 +62,27 @@
+     onContentSizeChange,
+   } = useScrollState(scrollViewRef);
+ 
++  // A list that mounts while the keyboard is already open gets no keyboard event, so it would stay unpadded and leave
++  // its content behind the keyboard. Start from the current keyboard state, unless an event already arrived.
++  useEffect(() => {
++    if (!KeyboardController.isVisible()) {
++      return;
++    }
++
++    runOnUI((keyboardHeight: number) => {
++      "worklet";
++
++      if (freeze.value || targetKeyboardHeight.value !== 0 || keyboardHeight <= 0) {
++        return;
++      }
++
++      targetKeyboardHeight.value = keyboardHeight;
++      currentHeight.value = keyboardHeight;
++      padding.value = getEffectiveHeight(keyboardHeight, keyboardHeight, offset);
++    })(KeyboardController.state().height);
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, []);
++
+   useKeyboardHandler(
+     {
+       onStart: (e) => {
+diff --git a/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/useChatKeyboard/index.ts b/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/useChatKeyboard/index.ts
+--- a/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/useChatKeyboard/index.ts
++++ b/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/useChatKeyboard/index.ts
+@@ -1,6 +1,8 @@
+-import { scrollTo, useSharedValue } from "react-native-reanimated";
++import { useEffect } from "react";
++import { runOnUI, scrollTo, useSharedValue } from "react-native-reanimated";
+ 
+ import { useKeyboardHandler } from "../../../hooks";
++import { KeyboardController } from "../../../module";
+ import useScrollState from "../../hooks/useScrollState";
+ 
+ import {
+@@ -57,6 +59,27 @@
+     onLayout,
+     onContentSizeChange,
+   } = useScrollState(scrollViewRef);
++
++  // A list that mounts while the keyboard is already open gets no keyboard event, so it would stay unpadded and leave
++  // its content behind the keyboard. Start from the current keyboard state, unless an event already arrived.
++  useEffect(() => {
++    if (!KeyboardController.isVisible()) {
++      return;
++    }
++
++    runOnUI((keyboardHeight: number) => {
++      "worklet";
++
++      if (freeze.value || targetKeyboardHeight.value !== 0 || keyboardHeight <= 0) {
++        return;
++      }
++
++      targetKeyboardHeight.value = keyboardHeight;
++      currentHeight.value = keyboardHeight;
++      padding.value = getEffectiveHeight(keyboardHeight, keyboardHeight, offset);
++    })(KeyboardController.state().height);
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, []);
+   const clampScrollIfNeeded = (
+     effective: number,
+     totalPaddingForMaxScroll?: number,

@@ -1,0 +1,48 @@
+diff --git a/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/index.tsx b/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/index.tsx
+--- a/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/index.tsx
++++ b/node_modules/react-native-keyboard-controller/src/components/KeyboardChatScrollView/index.tsx
+@@ -2,6 +2,8 @@
+ import { StyleSheet } from "react-native";
+ import {
+   makeMutable,
++  scrollTo,
++  useAnimatedReaction,
+   useAnimatedRef,
+   useAnimatedStyle,
+   useDerivedValue,
+@@ -84,6 +86,20 @@
+       freeze: freezeSV,
+     });
+ 
++    // Scroll with a command instead of the `contentOffset` prop: React re-renders
++    // reset the prop to the value React last rendered, which moves the list
++    // away from the offset set for the keyboard.
++    useAnimatedReaction(
++      () => contentOffsetY?.value,
++      (current, previous) => {
++        if (current === undefined || previous === null || previous === undefined || current === previous) {
++          return;
++        }
++
++        scrollTo(scrollViewRef, 0, current, false);
++      },
++    );
++
+     useFrozenPadding({
+       freeze: freezeSV,
+       offset,
+@@ -154,12 +170,13 @@
+       <>
+         <ScrollViewWithBottomPadding
+           ref={onRef}
++          // The keyboard offset lands before the matching inset, so the scroll command must not clamp it to the old inset.
++          scrollToOverflowEnabled
+           {...rest}
+           applyWorkaroundForContentInsetHitTestBug={
+             applyWorkaroundForContentInsetHitTestBug
+           }
+           bottomPadding={totalPadding}
+-          contentOffsetY={contentOffsetY}
+           inverted={inverted}
+           scrollIndicatorPadding={indicatorPadding}
+           ScrollViewComponent={ScrollViewComponent}

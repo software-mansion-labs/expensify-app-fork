@@ -32,6 +32,7 @@ import ConciergeChatHistoryToggle from '@pages/inbox/report/ConciergeChatHistory
 import {useReportActionsListActions, useReportActionsListState} from '@pages/inbox/report/ReportActionsListContext';
 import ReportActionsListHeader from '@pages/inbox/report/ReportActionsListHeader';
 import ReportActionsListPaddingView from '@pages/inbox/report/ReportActionsListPaddingView';
+import useShouldFollowKeyboardNatively from '@pages/inbox/report/useShouldFollowKeyboardNatively';
 
 import CONST from '@src/CONST';
 import ONYXKEYS from '@src/ONYXKEYS';
@@ -46,6 +47,7 @@ import React, {useState} from 'react';
 import type {ReportActionsListProps} from './types';
 
 import filterHiddenSupportTicketSurveys from './filterHiddenSupportTicketSurveys';
+import renderKeyboardChatScrollComponent from './renderKeyboardChatScrollComponent';
 import ReportActionsListFloatingMessageCounter from './ReportActionsListFloatingMessageCounter';
 import useReportActionsListData from './useReportActionsListData';
 import useReportActionsListRenderItem from './useReportActionsListRenderItem';
@@ -92,6 +94,7 @@ function ReportActionsListContent({reportID, onLayout}: ReportActionsListProps) 
     const {collapseHistory: collapseConciergeHistory} = useConciergeChatHistoryActions();
 
     const recordTimeToMeasureItemLayout = useReportActionsListTelemetry({reportID, onLayout});
+    const shouldFollowKeyboardNatively = useShouldFollowKeyboardNatively(reportID);
 
     useLinkedMessageOfflineLoading({reportID: report?.reportID ?? reportID, reportActionIDFromRoute: linkedReportActionID});
 
@@ -285,7 +288,7 @@ function ReportActionsListContent({reportID, onLayout}: ReportActionsListProps) 
                     data={listData}
                     renderItem={renderItem}
                     drawDistance={1500}
-                    renderScrollComponent={renderActionSheetAwareScrollView}
+                    renderScrollComponent={shouldFollowKeyboardNatively ? renderKeyboardChatScrollComponent : renderActionSheetAwareScrollView}
                     contentContainerStyle={styles.chatContentScrollView}
                     ListHeaderComponent={listHeaderComponent}
                     ListHeaderComponentStyle={shouldBeAlignedToTop ? styles.flex1 : undefined}

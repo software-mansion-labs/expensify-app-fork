@@ -23,6 +23,9 @@ const INITIAL_SCROLL_METRICS: ScrollMetrics = {offset: 0, distanceToOldestEnd: 0
 type ActionListContextType = {
     scrollOffsetRef: RefObject<number>;
 
+    /** Keyboard inset at the newest end of the list, set by the native keyboard-following scroll view. 0 while the keyboard is closed and on web. */
+    keyboardInsetRef: RefObject<number>;
+
     /**
      * The list's scroll state for worklets. `offset` grows toward the oldest message; the distances to either end go
      * negative while the list overscrolls past it.
@@ -50,6 +53,7 @@ type ActionListContextType = {
 
 const ActionListContext = createContext<ActionListContextType>({
     scrollOffsetRef: {current: 0},
+    keyboardInsetRef: {current: 0},
     scrollMetricsSV: createDummySharedValue(INITIAL_SCROLL_METRICS),
     syncScrollSharedValues: () => {},
     collapsedHeaderHeightSV: createDummySharedValue(0),
@@ -84,11 +88,13 @@ function ActionListContextProvider({children}: {children: ReactNode}) {
     // callbacks live in context, so attaching `ref={}` stays local to each list.
     const listRefHolder = useRef<ActionListRefType>(null);
     const scrollOffsetRef = useRef(0);
+    const keyboardInsetRef = useRef(0);
     const scrollMetricsSV = useSharedValue(INITIAL_SCROLL_METRICS);
     const collapsedHeaderHeightSV = useSharedValue(0);
 
     const value: ActionListContextType = {
         scrollOffsetRef,
+        keyboardInsetRef,
         scrollMetricsSV,
         syncScrollSharedValues: (metrics) => {
             if (!isMobilePhoneWeb) {

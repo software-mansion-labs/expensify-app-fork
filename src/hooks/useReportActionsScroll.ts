@@ -13,6 +13,7 @@ import {getReportLastVisibleActionCreated, shouldReportAlignToTop} from '@libs/R
 import type {ReportsSplitNavigatorParamList} from '@navigation/types';
 
 import {useActionListContext} from '@pages/inbox/ActionListContext';
+import getNewestEndScrollOffset from '@pages/inbox/report/ReportActionsList/getNewestEndScrollOffset';
 import useReportActionsNewActionLiveTail from '@pages/inbox/report/useReportActionsNewActionLiveTail';
 import useReportUnreadMessageScrollTracking from '@pages/inbox/report/useReportUnreadMessageScrollTracking';
 
@@ -162,7 +163,7 @@ function useReportActionsScroll({
     setTreatAsNoPaginationAnchor,
 }: UseReportActionsScrollParams): UseReportActionsScrollResult {
     const reportScrollManager = useReportScrollManager();
-    const {scrollOffsetRef, syncScrollSharedValues, getListRef} = useActionListContext();
+    const {scrollOffsetRef, keyboardInsetRef, syncScrollSharedValues, getListRef} = useActionListContext();
     const {windowHeight} = useWindowDimensions();
     const isMobileWebLandscape = useIsMobileWebLandscape();
     const route = useRoute<PlatformStackRouteProp<ReportsSplitNavigatorParamList, typeof SCREENS.REPORT>>();
@@ -239,7 +240,8 @@ function useReportActionsScroll({
         shouldDisablePillTracking: shouldDisablePillTracking || isComposerFullSize,
         onTrackScrolling: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
             const {contentOffset, contentSize, layoutMeasurement} = event.nativeEvent;
-            scrollOffsetRef.current = contentOffset.y;
+            // Measured from the newest end, which moves while the keyboard is open, so the thresholds below mean the same with and without it.
+            scrollOffsetRef.current = contentOffset.y - getNewestEndScrollOffset(keyboardInsetRef.current);
             syncScrollSharedValues({
                 offset: contentOffset.y,
                 distanceToOldestEnd: contentSize.height - layoutMeasurement.height - contentOffset.y,

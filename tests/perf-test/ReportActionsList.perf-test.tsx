@@ -50,6 +50,7 @@ const mockOnLayout = jest.fn();
 function buildActionListContextValue() {
     return {
         scrollOffsetRef: {current: 0},
+        keyboardInsetRef: {current: 0},
         scrollMetricsSV: makeMutable({offset: 0, distanceToOldestEnd: 0, distanceToNewestEnd: 0, viewportHeight: 0}),
         syncScrollSharedValues: () => {},
         collapsedHeaderHeightSV: makeMutable(0),

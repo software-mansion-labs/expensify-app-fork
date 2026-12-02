@@ -37,10 +37,12 @@ import LinkedActionNotFoundGuard from './LinkedActionNotFoundGuard';
 import OneTransactionThreadRedirectHandler from './OneTransactionThreadRedirectHandler';
 import ReactionListWrapper from './ReactionListWrapper';
 import CollapsibleReportHeader from './report/CollapsibleReportHeader';
+import KeyboardStickyFooter from './report/KeyboardStickyFooter';
 import ReportActionCompose from './report/ReportActionCompose/ReportActionCompose';
 import {ReportActionEditMessageContextProvider, ReportScreenEditMessageProviderWithTransactionThread} from './report/ReportActionEditMessageContext';
 import ReportFooter from './report/ReportFooter';
 import useClearReportActionDraftsOnReportChange from './report/useClearReportActionDraftsOnReportChange';
+import useShouldFollowKeyboardNatively from './report/useShouldFollowKeyboardNatively';
 import ReportActionsWithInboxTabDeferredMount from './ReportActionsWithInboxTabDeferredMount';
 import ReportDragAndDropProvider from './ReportDragAndDropProvider';
 import ReportFetchHandler from './ReportFetchHandler';
@@ -82,6 +84,7 @@ function ReportScreen({route, navigation, shouldDeferReportActions = false}: Rep
     const {shouldCenterWelcomeWithComposer} = useConciergeAskState(reportIDFromRoute);
     const {isInNarrowPaneModal} = useResponsiveLayout();
     const isTopMostReportId = useRootNavigationState((state) => !!state && Navigation.getTopmostReportId(state) === reportIDFromRoute);
+    const shouldFollowKeyboardNatively = useShouldFollowKeyboardNatively(reportIDFromRoute);
     const viewportOffsetTop = useViewportOffsetTop();
     const screenWrapperStyle: ViewStyle[] = [styles.appContent, styles.flex1, {marginTop: viewportOffsetTop}];
 
@@ -121,7 +124,7 @@ function ReportScreen({route, navigation, shouldDeferReportActions = false}: Rep
                         <ScreenWrapper
                             navigation={navigation}
                             style={screenWrapperStyle}
-                            shouldEnableKeyboardAvoidingView={isTopMostReportId || isInNarrowPaneModal}
+                            shouldEnableKeyboardAvoidingView={!shouldFollowKeyboardNatively && (isTopMostReportId || isInNarrowPaneModal)}
                             testID={`report-screen-${reportIDFromRoute}`}
                         >
                             <ReportNonEssentialsDeferredMount reportID={reportIDFromRoute}>
@@ -169,12 +172,14 @@ function ReportScreen({route, navigation, shouldDeferReportActions = false}: Rep
                                                                 reportID={reportIDFromRoute}
                                                                 shouldDefer={shouldDeferReportActions}
                                                             />
-                                                            <ReportNonEssentialsDeferredMount
-                                                                reportID={reportIDFromRoute}
-                                                                placeholder={<ReportActionCompose.Placeholder />}
-                                                            >
-                                                                <ReportFooter />
-                                                            </ReportNonEssentialsDeferredMount>
+                                                            <KeyboardStickyFooter isEnabled={shouldFollowKeyboardNatively}>
+                                                                <ReportNonEssentialsDeferredMount
+                                                                    reportID={reportIDFromRoute}
+                                                                    placeholder={<ReportActionCompose.Placeholder />}
+                                                                >
+                                                                    <ReportFooter />
+                                                                </ReportNonEssentialsDeferredMount>
+                                                            </KeyboardStickyFooter>
                                                         </View>
                                                     </ConciergeDraftProvider>
                                                 </AgentZeroStatusProvider>
