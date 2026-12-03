@@ -30,6 +30,7 @@ import useSearchListViewState from './hooks/useSearchListViewState';
 import AnimatedExitRow from './primitives/AnimatedExitRow';
 import SelectionTopBar from './primitives/SelectionTopBar';
 import BaseSearchList from './SearchList/BaseSearchList';
+import buildGroupedFocusStops from './SearchList/groupedFocusStops';
 import getGroupRowActivation from './SearchList/ListItem/getGroupRowActivation';
 import GroupChildrenContainer from './SearchList/ListItem/GroupChildrenContainer';
 import GroupHeader from './SearchList/ListItem/GroupHeader';
@@ -46,32 +47,6 @@ const keyExtractor = (item: SearchListItem, index: number) => item.keyForList ??
 const isRowDeleted = (item: SearchListItem) => item.pendingAction === CONST.RED_BRICK_ROAD_PENDING_ACTION.DELETE;
 
 const isRowSelected = (key: string | undefined, selectedTransactions: SelectedTransactions) => !!(key && selectedTransactions[key]?.isSelected);
-
-/**
- * On wide web layouts each group is split into a sticky header row plus a children-container row, so the
- * rendered list differs from the source data. Returns the rendered list plus the sticky-header and
- * children-container indices FlashList needs. On narrow/native layouts the group rows render as-is.
- */
-function buildSplitGroupData(data: SearchListItem[], shouldSplitGroups: boolean) {
-    if (!shouldSplitGroups) {
-        return {listData: data, stickyHeaderIndices: undefined, childrenContainerIndices: CONST.EMPTY_ARRAY as readonly number[]};
-    }
-
-    const {splitData, stickyHeaderIndices} = splitGroupsIntoPairs(data);
-    const childrenContainerIndices: number[] = [];
-    for (let i = 0; i < splitData.length; i++) {
-        const item = splitData.at(i);
-        if (item && isGroupChildrenContainerItem(item)) {
-            childrenContainerIndices.push(i);
-        }
-    }
-
-    return {
-        listData: splitData,
-        stickyHeaderIndices: stickyHeaderIndices.length > 0 ? stickyHeaderIndices : undefined,
-        childrenContainerIndices,
-    };
-}
 
 /**
  * The grouped-expense Search list (expense search with a valid group-by).
@@ -103,6 +78,7 @@ function ExpenseGroupedSearchView({
     onScroll,
     onViewableItemsChanged,
     contentContainerStyle,
+    isBulkActionBarVisible,
     containerStyle,
 }: ExpenseGroupedSearchViewProps) {
     const {type, groupBy} = queryJSON;
@@ -119,9 +95,7 @@ function ExpenseGroupedSearchView({
     const {windowWidth} = useWindowDimensions();
 
     // Wide web layouts split each group into a sticky header row plus an expandable children-container row.
-    // Computed here (not from the shared hook) because the split list feeds back into the hook as `listData`.
     const shouldSplit = !!groupBy && isLargeScreenWidth && getPlatform() === CONST.PLATFORM.WEB;
-    const {listData, stickyHeaderIndices, childrenContainerIndices} = buildSplitGroupData(data, shouldSplit);
 
     const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
     // Fetch on open here rather than in the row, because the list reuses rows as it scrolls, and a reused row that lands
@@ -193,8 +167,7 @@ function ExpenseGroupedSearchView({
         handleUndelete,
         onLongPressRow,
         handleSelectRow,
-        scrollToListIndex,
-    } = useSearchListViewState({data, listData, isMobileSelectionModeEnabled, onSelectRow});
+    } = useSearchListViewState({data, isMobileSelectionModeEnabled, onSelectRow});
 
     // Enter on the focused row must do what clicking it does, and a group that isn't a report has no page to open.
     const activateFocusedRow = (item: SearchListItem) => {
@@ -224,6 +197,11 @@ function ExpenseGroupedSearchView({
         flattenedTransactions.reduce((acc, item) => acc + (isRowSelected(item.keyForList, selectedTransactions) ? 1 : 0), 0) +
         emptyReports.reduce((acc, item) => acc + (isRowSelected(item.keyForList, selectedTransactions) ? 1 : 0), 0);
     const totalItems = flattenedTransactions.filter((item) => !isRowDeleted(item)).length + emptyReports.filter((item) => !isRowDeleted(item)).length;
+
+    // Built after the hooks and the selection counts, so React Compiler keeps it until the rows change. It doesn't keep a
+    // value built before a hook call, and would rebuild one built with the counts on every selection change.
+    const {splitData: listData, stickyHeaderIndices} = shouldSplit ? splitGroupsIntoPairs(data) : {splitData: data, stickyHeaderIndices: undefined};
+    const focusStops = buildGroupedFocusStops({listData});
 
     // Visibility is computed over the rendered (possibly split) list.
     const isItemVisible = (item: SearchListItem) => !isRowDeleted(item) || isOffline;
@@ -383,20 +361,20 @@ function ExpenseGroupedSearchView({
                 showsVerticalScrollIndicator={false}
                 ref={listRef}
                 columns={columns}
-                scrollToIndex={scrollToListIndex}
                 flattenedItemsLength={listData.length}
+                focusStops={focusStops}
                 onEndReached={onEndReached}
                 onEndReachedThreshold={0.75}
                 ListFooterComponent={ListFooterComponent}
                 onLayout={onLayout}
                 contentContainerStyle={contentContainerStyle}
+                isBulkActionBarVisible={isBulkActionBarVisible}
                 newTransactions={newTransactions}
                 isAttendeesEnabledForMovingPolicy={isAttendeesEnabledForMovingPolicy}
                 nonPersonalAndWorkspaceCards={nonPersonalAndWorkspaceCards}
                 stickyHeaderIndices={stickyHeaderIndices}
                 getItemType={getItemType}
                 stickyHeaderConfig={stickyHeaderConfig}
-                disabledIndexes={shouldSplit ? childrenContainerIndices : undefined}
                 overrideItemLayout={shouldSplit ? overrideItemLayout : undefined}
             />
         </SearchListViewLayout>

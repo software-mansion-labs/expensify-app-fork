@@ -19,6 +19,7 @@ import Animated from 'react-native-reanimated';
 
 import type BaseSearchListProps from './types';
 
+import SearchListFocusTargetContext from './SearchListFocusTargetContext';
 import useSearchListFocus from './useSearchListFocus';
 
 const AnimatedFlashListComponent = Animated.createAnimatedComponent(FlashList<SearchListItem>);
@@ -54,7 +55,6 @@ function BaseSearchList({
     keyExtractor,
     onScroll,
     ref,
-    scrollToIndex,
     onEndReached,
     onEndReachedThreshold,
     selectionTopBar,
@@ -69,8 +69,11 @@ function BaseSearchList({
     stickyHeaderIndices,
     stickyHeaderConfig,
     getItemType,
-    disabledIndexes,
     overrideItemLayout,
+    focusStops,
+    resolveFocusStopIndex,
+    onActivateNestedStop,
+    isBulkActionBarVisible,
 }: BaseSearchListProps) {
     const styles = useThemeStyles();
     const tabRootScrollProps = useTabRootScrollProps(contentContainerStyle);
@@ -82,7 +85,23 @@ function BaseSearchList({
     const [listHeight, setListHeight] = useState(0);
     const [listContentHeight, setListContentHeight] = useState(0);
     const scrollLockStyle = useSearchListScrollLockStyle(listContentHeight - listHeight > 1);
-    const {getOnFocus} = useSearchListFocus({data, onSelectRow, ref, scrollToIndex, flattenedItemsLength, disabledIndexes});
+
+    // Where the list scrolls both ways, the column header sticks inside it and covers the top of its rows.
+    const [stickyColumnHeaderHeight, setStickyColumnHeaderHeight] = useState(0);
+    const shouldMeasureColumnHeader = isListScrollingBothAxes && !!selectionTopBar;
+
+    const {getOnFocus, focusTargetContextValue} = useSearchListFocus({
+        data,
+        onSelectRow,
+        ref,
+        contentContainerStyle,
+        flattenedItemsLength,
+        focusStops,
+        resolveFocusStopIndex,
+        onActivateNestedStop,
+        isBulkActionBarVisible,
+        stickyColumnHeaderHeight: shouldMeasureColumnHeader ? stickyColumnHeaderHeight : 0,
+    });
 
     const renderItemWithKeyboardFocus = ({item, index}: {item: SearchListItem; index: number}) => renderItem(item, index, getOnFocus(index));
 
@@ -100,6 +119,16 @@ function BaseSearchList({
     // The top bar scrolls with the rows under a scroll-away header, and when it holds the sticky column header.
     const isTopBarInList = isUnderScrollAwayHeader || isListScrollingBothAxes;
 
+    const getListHeader = () => {
+        if (!isTopBarInList) {
+            return undefined;
+        }
+        if (!shouldMeasureColumnHeader) {
+            return selectionTopBar;
+        }
+        return <View onLayout={(event) => setStickyColumnHeaderHeight(event.nativeEvent.layout.height)}>{selectionTopBar}</View>;
+    };
+
     const getOverrideProps = () => {
         if (isListScrollingBothAxes) {
             // Reserves the scrollbar's width up front, before the columns are sized.
@@ -109,7 +138,7 @@ function BaseSearchList({
     };
 
     return (
-        <>
+        <SearchListFocusTargetContext.Provider value={focusTargetContextValue}>
             {!isTopBarInList && selectionTopBar}
             <AnimatedFlashListComponent
                 data={data}
@@ -122,7 +151,7 @@ function BaseSearchList({
                 extraData={extraData}
                 onEndReached={onEndReached}
                 onEndReachedThreshold={onEndReachedThreshold}
-                ListHeaderComponent={isTopBarInList ? selectionTopBar : undefined}
+                ListHeaderComponent={getListHeader()}
                 ListHeaderComponentStyle={isListScrollingBothAxes ? [STICKY_COLUMN_HEADER_STYLE, styles.appBG] : undefined}
                 ListFooterComponent={ListFooterComponent}
                 onViewableItemsChanged={onViewableItemsChanged}
@@ -141,7 +170,7 @@ function BaseSearchList({
                 overrideItemLayout={overrideItemLayout}
                 overrideProps={getOverrideProps()}
             />
-        </>
+        </SearchListFocusTargetContext.Provider>
     );
 }
 
