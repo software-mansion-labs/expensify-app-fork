@@ -1,10 +1,11 @@
-import {render} from '@testing-library/react-native';
+import {act, render} from '@testing-library/react-native';
 
 import ComposeProviders from '@components/ComposeProviders';
 import {LocaleContextProvider} from '@components/LocaleContextProvider';
 import OnyxListItemProvider from '@components/OnyxListItemProvider';
 import ScrollOffsetContextProvider from '@components/ScrollOffsetContextProvider';
 import ExpenseGroupedSearchView from '@components/Search/ExpenseGroupedSearchView';
+import {getExpenseFocusKey} from '@components/Search/SearchList/groupedFocusStops';
 import type {SearchListItem} from '@components/Search/SearchList/ListItem/types';
 import {isGroupHeaderItem} from '@components/Search/SearchList/ListItem/types';
 import type {SearchColumnType, SearchQueryJSON} from '@components/Search/types';
@@ -146,6 +147,11 @@ const STABLE_QUERY_JSON: SearchQueryJSON = {
 };
 
 const STABLE_COLUMNS: SearchColumnType[] = [CONST.SEARCH.TABLE_COLUMNS.DATE, CONST.SEARCH.TABLE_COLUMNS.MERCHANT, CONST.SEARCH.TABLE_COLUMNS.TOTAL_AMOUNT, CONST.SEARCH.TABLE_COLUMNS.ACTION];
+
+/** The focus key of expense `expenseIndex` of group `groupIndex` in the test data */
+function expenseKey(groupIndex: number, expenseIndex: number) {
+    return getExpenseFocusKey(`group-${groupIndex}`, `txn-${groupIndex}-${expenseIndex}`);
+}
 
 /**
  * Builds group rows, each carrying one child transaction and a query whose hash is 100 plus its index.
@@ -337,18 +343,22 @@ describe('ExpenseGroupedSearchView Enter on a focused group header', () => {
 });
 
 describe('ExpenseGroupedSearchView arrow-key focus stops on wide layouts', () => {
-    it('skips the children rows, so focus goes from one group header to the next', async () => {
+    it("puts an open group's expenses between its header and the next group, and skips the children rows", async () => {
         // Given two closed groups, each split into a header row and a children row
         renderView(createMockGroupData([{}, {}]));
         await waitForBatchedUpdates();
-
-        // Then only the headers are stops
         expect(getFocusStopKeys()).toEqual(['header_group-0', 'header_group-1']);
 
-        // When the first group opens, the way Enter on its header opens it
+        // When Enter opens the first group
         activateHeader('group-0');
 
-        // Then the arrow keys still go from its header straight to the next one
+        // Then its expense is a stop right after its header
+        expect(getFocusStopKeys()).toEqual(['header_group-0', expenseKey(0, 0), 'header_group-1']);
+
+        // When Enter closes it
+        activateHeader('group-0');
+
+        // Then the arrow keys go straight from one header to the next again
         expect(getFocusStopKeys()).toEqual(['header_group-0', 'header_group-1']);
     });
 
@@ -358,8 +368,9 @@ describe('ExpenseGroupedSearchView arrow-key focus stops on wide layouts', () =>
         await waitForBatchedUpdates();
         const initialStops = getFocusStops();
 
-        // When the view renders again for a change that leaves its rows as they were, like opening a group
-        activateHeader('group-0');
+        // When the view renders again for a change that leaves its rows and open groups as they were
+        await act(() => Onyx.merge(ONYXKEYS.FORMS.SEARCH_ADVANCED_FILTERS_FORM, {columns: [CONST.SEARCH.TABLE_COLUMNS.MERCHANT]}));
+        await waitForBatchedUpdates();
 
         // Then the list gets the same stops, so it doesn't walk every row again on each render
         expect(getFocusStops()).toBe(initialStops);

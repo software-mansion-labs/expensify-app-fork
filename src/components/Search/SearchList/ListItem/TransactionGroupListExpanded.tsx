@@ -1,9 +1,8 @@
 import ActivityIndicator from '@components/ActivityIndicator';
-import LinkButton from '@components/Button/composed/LinkButton';
 import OfflineWithFeedback from '@components/OfflineWithFeedback';
-import {PressableWithFeedback} from '@components/Pressable';
 import ScrollView from '@components/ScrollView';
 import {useSyncedHorizontalScroll} from '@components/Search/hooks/useSyncedHorizontalScroll';
+import {getExpenseFocusKey} from '@components/Search/SearchList/groupedFocusStops';
 import SearchTableHeader from '@components/Search/SearchTableHeader';
 import type {ListItem} from '@components/SelectionList/types';
 import Text from '@components/Text';
@@ -50,7 +49,9 @@ import {View} from 'react-native';
 import type {TransactionGroupListExpandedProps, TransactionListItemType} from './types';
 
 import ExpandedTransactionItemRow from './ExpandedTransactionItemRow';
+import ExpandedTransactionPressable from './ExpandedTransactionPressable';
 import getGroupShowMoreState from './getGroupShowMoreState';
+import GroupShowMoreLink from './GroupShowMoreLink';
 
 /**
  * Non-generic implementation so OXC's React Compiler can memoize the component.
@@ -81,6 +82,7 @@ function TransactionGroupListExpandedImpl({
     onUndelete,
     hideSearchTableHeader,
     syncScrollKey,
+    groupKey,
 }: TransactionGroupListExpandedProps<ListItem>) {
     const theme = useTheme();
     const styles = useThemeStyles();
@@ -326,15 +328,23 @@ function TransactionGroupListExpandedImpl({
                 const shouldShowBottomBorder = !isLastTransaction(index);
                 const reportActions = Object.values(transactionsSnapshot?.data?.[`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${transaction?.reportID}`] ?? {});
                 const isDeletedOrPendingDelete = isDeletedTransaction(transaction) || isTransactionPendingDelete(transaction);
+                const isRowDisabled = isTransactionPendingDelete(transaction) && !transaction.isSelected;
+
+                // Enter on the focused row does what a click does, so both check the same conditions.
+                const isRowPressable = !isRowDisabled && (!isDeletedOrPendingDelete || !!canSelectMultiple);
 
                 return (
                     <OfflineWithFeedback
-                        pendingAction={transaction.pendingAction}
                         key={transaction.transactionID}
+                        pendingAction={transaction.pendingAction}
                     >
-                        <PressableWithFeedback
-                            onPress={isDeletedOrPendingDelete && !canSelectMultiple ? undefined : (event) => handleOnPress(transaction, event)}
-                            disabled={isTransactionPendingDelete(transaction) && !transaction.isSelected}
+                        <ExpandedTransactionPressable
+                            keyForList={groupKey ? getExpenseFocusKey(groupKey, transaction.keyForList) : undefined}
+                            activate={isRowPressable ? () => handleOnPress(transaction) : undefined}
+                            isSelected={!!transaction.isSelected}
+                            isDisabled={!!transaction.isDisabled}
+                            onPress={isRowPressable ? (event) => handleOnPress(transaction, event) : undefined}
+                            disabled={isRowDisabled}
                             onLongPress={() => {
                                 if (shouldSuppressCopyableTextRowLongPress()) {
                                     return;
@@ -359,7 +369,6 @@ function TransactionGroupListExpandedImpl({
                             wrapperStyle={isDeletedOrPendingDelete ? styles.cursorDisabled : undefined}
                             dataSet={{...COPYABLE_ROW_DATA_SET, [CONST.INNER_BOX_SHADOW_ELEMENT]: true}}
                             id={transaction.transactionID}
-                            sentryLabel={CONST.SENTRY_LABEL.SEARCH.EXPANDED_TRANSACTION_ROW}
                         >
                             {({hovered}) => (
                                 <ExpandedTransactionItemRow
@@ -397,21 +406,16 @@ function TransactionGroupListExpandedImpl({
                                     isHover={hovered}
                                 />
                             )}
-                        </PressableWithFeedback>
+                        </ExpandedTransactionPressable>
                     </OfflineWithFeedback>
                 );
             })}
             {shouldDisplayShowMoreButton && (
                 <View style={[styles.w100, styles.flexRow, isLargeScreenWidth && styles.pl10]}>
-                    <LinkButton
-                        sentryLabel={CONST.SENTRY_LABEL.SEARCH.GROUP_SHOW_MORE_BUTTON}
+                    <GroupShowMoreLink
+                        groupKey={groupKey}
                         onPress={onShowMoreButtonPress}
-                        isNested
-                        size={CONST.BUTTON_SIZE.MEDIUM}
-                        innerStyles={[styles.ph2]}
-                    >
-                        <LinkButton.Text style={[styles.fontSizeNormal]}>{translate('common.showMore')}</LinkButton.Text>
-                    </LinkButton>
+                    />
                 </View>
             )}
             {shouldDisplayLoadingIndicator && (
