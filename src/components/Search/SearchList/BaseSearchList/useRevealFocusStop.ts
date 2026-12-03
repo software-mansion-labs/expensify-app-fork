@@ -1,3 +1,4 @@
+/** Scrolls the Search list just far enough to show the focus stop the arrow keys moved to. */
 import type {SearchListItem} from '@components/Search/SearchList/ListItem/types';
 
 import getScrollDeltaToReveal from '@libs/getScrollDeltaToReveal';
@@ -16,10 +17,10 @@ type UseRevealFocusStopParams = {
     /** Nested targets by key, which are measured in place of the row that holds them */
     focusTargetsRef: RefObject<Map<string, SearchListFocusTarget>>;
 
-    /** How much of the list's top a floating header covers */
+    /** How much of the list's top a floating header and a sticky column header cover */
     topInset: number;
 
-    /** How much of the list's bottom a floating tab bar covers */
+    /** How much of the list's bottom a floating tab bar or bulk action bar covers */
     bottomInset: number;
 
     /** Scrolling while a cell is edited would blur it or move it out from under the cursor */
