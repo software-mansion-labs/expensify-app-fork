@@ -633,8 +633,11 @@ type TransactionGroupListExpandedProps<TItem extends ListItem> = Pick<
     /** Sync key that ties these rows' horizontal scroll to the group's column header, which lives in a sibling row. */
     syncScrollKey?: string;
 
-    /** The group's own key, unprefixed on wide layouts too, so its Show more link's focus stop keeps one key on every layout */
-    groupKey: string;
+    /**
+     * The group's own key, unprefixed on wide layouts too, so its focus stops keep one key on every layout. Without it,
+     * the group's expenses and Show more link aren't focus stops.
+     */
+    groupKey?: string;
 };
 
 const GROUP_ITEM_TYPES = {

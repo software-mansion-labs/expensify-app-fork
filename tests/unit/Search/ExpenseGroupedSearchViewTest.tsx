@@ -5,7 +5,7 @@ import {LocaleContextProvider} from '@components/LocaleContextProvider';
 import OnyxListItemProvider from '@components/OnyxListItemProvider';
 import ScrollOffsetContextProvider from '@components/ScrollOffsetContextProvider';
 import ExpenseGroupedSearchView from '@components/Search/ExpenseGroupedSearchView';
-import {getShowMoreFocusKey} from '@components/Search/SearchList/groupedFocusStops';
+import {getExpenseFocusKey, getShowMoreFocusKey} from '@components/Search/SearchList/groupedFocusStops';
 import type {SearchListItem} from '@components/Search/SearchList/ListItem/types';
 import type {SearchColumnType, SearchQueryJSON} from '@components/Search/types';
 import ThemeProvider from '@components/ThemeProvider';
@@ -138,6 +138,11 @@ jest.mock('@components/Search/SearchContext', () => ({
     useSearchShiftRangeGroups: () => mockShiftRangeGroups,
     useSearchQueryContext: () => ({currentSearchKey: undefined}),
 }));
+
+/** The focus key of expense `expenseIndex` of group `groupIndex` in the test data */
+function expenseKey(groupIndex: number, expenseIndex: number) {
+    return getExpenseFocusKey(`group-${groupIndex}`, `txn-${groupIndex}-${expenseIndex}`);
+}
 
 function selectKeys(...keys: string[]): Record<string, {isSelected: boolean}> {
     return Object.fromEntries(keys.map((key) => [key, {isSelected: true}]));
@@ -571,7 +576,7 @@ describe('ExpenseGroupedSearchView arrow-key focus stops on narrow layouts', () 
         activateRow('group-0');
 
         // Then the arrow keys step through its expenses before reaching the next group
-        expect(getFocusStopKeys()).toEqual(['group-0', 'txn-0-0', 'txn-0-1', 'group-1']);
+        expect(getFocusStopKeys()).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 1), 'group-1']);
 
         // When it closes again
         activateRow('group-0');
@@ -593,14 +598,14 @@ describe('ExpenseGroupedSearchView arrow-key focus stops on narrow layouts', () 
         await waitForBatchedUpdates();
 
         // Then the Show more stop stays
-        expect(getFocusStopKeys()).toEqual(['group-0', 'txn-0-0', 'txn-0-1', showMoreKey]);
+        expect(getFocusStopKeys()).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 1), showMoreKey]);
 
         // When the page arrives with the group's last expense
         act(() => setData(createMockGroupData([{transactionCount: 3, hasMoreTransactions: false, transactionsOffset: CONST.SEARCH.RESULTS_PAGE_SIZE}])));
         await waitForBatchedUpdates();
 
         // Then the new expense is a stop and Show more is gone, since nothing is left to load
-        expect(getFocusStopKeys()).toEqual(['group-0', 'txn-0-0', 'txn-0-1', 'txn-0-2']);
+        expect(getFocusStopKeys()).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 1), expenseKey(0, 2)]);
     });
 
     it('keeps the Show more stop until the loading page settles, and drops it when the page arrives empty', async () => {
@@ -615,13 +620,72 @@ describe('ExpenseGroupedSearchView arrow-key focus stops on narrow layouts', () 
         await waitForBatchedUpdates();
 
         // Then the Show more stop stays
-        expect(getFocusStopKeys()).toEqual(['group-0', 'txn-0-0', 'txn-0-1', showMoreKey]);
+        expect(getFocusStopKeys()).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 1), showMoreKey]);
 
         // When the page arrives with no new expense and nothing more to load
         act(() => setData(createMockGroupData([{transactionCount: 2, hasMoreTransactions: false, transactionsOffset: CONST.SEARCH.RESULTS_PAGE_SIZE}])));
         await waitForBatchedUpdates();
 
         // Then Show more is gone
-        expect(getFocusStopKeys()).toEqual(['group-0', 'txn-0-0', 'txn-0-1']);
+        expect(getFocusStopKeys()).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 1)]);
+    });
+
+    describe('when the page Enter asked for never arrives', () => {
+        const idleGroup = () => createMockGroupData([{transactionCount: 2, hasMoreTransactions: true, transactionsOffset: CONST.SEARCH.RESULTS_PAGE_SIZE}]);
+        const loadingGroup = () => createMockGroupData([{transactionCount: 2, hasMoreTransactions: true, isLoadingTransactions: true, transactionsOffset: CONST.SEARCH.RESULTS_PAGE_SIZE}]);
+
+        /** Renders an open group with more to load, presses Enter on its Show more, and starts loading the page */
+        async function renderWithPageLoading() {
+            const view = renderView({data: createMockGroupData([{transactionCount: 2, hasMoreTransactions: true}])});
+            await waitForBatchedUpdates();
+            activateRow('group-0');
+            callOnActivateNestedStop(showMoreKey);
+            act(() => view.setData(loadingGroup()));
+            await waitForBatchedUpdates();
+            return view;
+        }
+
+        it('stops waiting once a load ends without adding expenses, as a failed one does', async () => {
+            // Given the page Enter asked for is loading
+            const {setData} = await renderWithPageLoading();
+
+            // When the load ends with nothing added and more still left to load
+            act(() => setData(idleGroup()));
+            await waitForBatchedUpdates();
+
+            // Then a later load, which Enter didn't ask for, doesn't keep a stop on the spinner
+            act(() => setData(loadingGroup()));
+            await waitForBatchedUpdates();
+            expect(getFocusStopKeys()).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 1)]);
+        });
+
+        it('stops waiting when the group closes while its page loads', async () => {
+            // Given the page Enter asked for is loading
+            await renderWithPageLoading();
+
+            // When the group closes and opens again while the page still loads
+            activateRow('group-0');
+            activateRow('group-0');
+            await waitForBatchedUpdates();
+
+            // Then no stop waits on the spinner
+            expect(getFocusStopKeys()).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 1)]);
+        });
+
+        it('stops waiting when the list goes offline while the page loads', async () => {
+            // Given the page Enter asked for is loading
+            const {setData} = await renderWithPageLoading();
+
+            // When the list goes offline, and comes back online while the page still loads
+            mockIsOffline.current = true;
+            act(() => setData(loadingGroup()));
+            await waitForBatchedUpdates();
+            mockIsOffline.current = false;
+            act(() => setData(loadingGroup()));
+            await waitForBatchedUpdates();
+
+            // Then no stop waits on the spinner
+            expect(getFocusStopKeys()).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 1)]);
+        });
     });
 });

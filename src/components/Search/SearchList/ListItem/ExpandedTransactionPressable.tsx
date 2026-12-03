@@ -20,8 +20,8 @@ import useSearchListFocusTarget from './useSearchListFocusTarget';
 type ExpandedTransactionPressableProps = Omit<PressableWithFeedbackProps, 'ref' | 'onFocus' | 'style' | 'accessible' | 'accessibilityLabel' | 'sentryLabel'> & {
     accessibilityLabel: string;
 
-    /** The key of the list's focus stop for the expense */
-    keyForList: string;
+    /** The key of the list's focus stop for the expense, if it has one */
+    keyForList: string | undefined;
 
     /** What Enter does while it has focus */
     activate?: () => void;

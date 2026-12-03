@@ -11,8 +11,8 @@ import React from 'react';
 import useSearchListFocusTarget from './useSearchListFocusTarget';
 
 type GroupShowMoreLinkProps = {
-    /** The key of the open group the link loads more expenses for */
-    groupKey: string;
+    /** The key of the open group the link loads more expenses for, without which the link isn't a focus stop */
+    groupKey: string | undefined;
 
     onPress: () => void;
 };
@@ -21,7 +21,7 @@ type GroupShowMoreLinkProps = {
 function GroupShowMoreLink({groupKey, onPress}: GroupShowMoreLinkProps) {
     const styles = useThemeStyles();
     const {translate} = useLocalize();
-    const {ref, onFocus} = useSearchListFocusTarget({keyForList: getShowMoreFocusKey(groupKey), activate: onPress});
+    const {ref, onFocus} = useSearchListFocusTarget({keyForList: groupKey ? getShowMoreFocusKey(groupKey) : undefined, activate: onPress});
 
     return (
         <LinkButton

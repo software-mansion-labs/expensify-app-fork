@@ -1,5 +1,5 @@
 import type {SearchListFocusStop} from '@components/Search/SearchList/BaseSearchList/types';
-import {buildGroupedFocusStops, getShowMoreFocusKey, resolveGroupedFocusStopIndex} from '@components/Search/SearchList/groupedFocusStops';
+import {buildGroupedFocusStops, getExpenseFocusKey, getShowMoreFocusKey, resolveGroupedFocusStopIndex} from '@components/Search/SearchList/groupedFocusStops';
 import type {GroupedFocusStop} from '@components/Search/SearchList/groupedFocusStops';
 import type {SearchListItem} from '@components/Search/SearchList/ListItem/types';
 
@@ -14,6 +14,11 @@ type MockGroup = {
     isLoadingTransactions?: boolean;
     transactionsOffset?: number;
 };
+
+/** The focus key of expense `expenseIndex` of group `groupIndex` in the test data */
+function expenseKey(groupIndex: number, expenseIndex: number) {
+    return getExpenseFocusKey(`group-${groupIndex}`, `txn-${groupIndex}-${expenseIndex}`);
+}
 
 /** Builds group rows keyed `group-<i>`, whose expenses are keyed `txn-<i>-<j>`. */
 function createGroups(groups: MockGroup[]): SearchListItem[] {
@@ -71,10 +76,10 @@ describe('buildGroupedFocusStops on the narrow layout', () => {
         const stops = buildStops([{expenseCount: 2, hasMoreTransactions: true}, {}], ['group-0']);
 
         // Then the arrow keys walk the group, its expenses, its Show more, and then the next group
-        expect(stopKeys(stops)).toEqual(['group-0', 'txn-0-0', 'txn-0-1', getShowMoreFocusKey('group-0'), 'group-1']);
+        expect(stopKeys(stops)).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 1), getShowMoreFocusKey('group-0'), 'group-1']);
 
         // And the nested stops sit on the group's own row, with no sticky header, and know their place in the group
-        const expense = stopWithKey(stops, 'txn-0-1');
+        const expense = stopWithKey(stops, expenseKey(0, 1));
         expect(expense).toEqual(expect.objectContaining({kind: 'expense', rowIndex: 0, isRow: false, groupKey: 'group-0', indexInGroup: 1}));
         expect(expense.stickyRowIndex).toBeUndefined();
         expect(stopWithKey(stops, getShowMoreFocusKey('group-0'))).toEqual(expect.objectContaining({kind: 'showMore', indexInGroup: 2}));
@@ -90,9 +95,9 @@ describe('buildGroupedFocusStops on the wide layout', () => {
         const stops = buildGroupedFocusStops({listData: splitData, expandedGroups: new Set(['group-0']), isOffline: false});
 
         // Then the header rows are the group stops, and the children rows are only reached through their expenses
-        expect(stopKeys(stops)).toEqual(['header_group-0', 'txn-0-0', 'txn-0-1', 'header_group-1']);
+        expect(stopKeys(stops)).toEqual(['header_group-0', expenseKey(0, 0), expenseKey(0, 1), 'header_group-1']);
         expect(stopWithKey(stops, 'header_group-0')).toEqual(expect.objectContaining({kind: 'group', rowIndex: 0, isRow: true, groupKey: 'group-0'}));
-        expect(stopWithKey(stops, 'txn-0-1')).toEqual(expect.objectContaining({rowIndex: 1, stickyRowIndex: 0, isRow: false, indexInGroup: 1}));
+        expect(stopWithKey(stops, expenseKey(0, 1))).toEqual(expect.objectContaining({rowIndex: 1, stickyRowIndex: 0, isRow: false, indexInGroup: 1}));
         expect(stopWithKey(stops, 'header_group-1').rowIndex).toBe(2);
     });
 });
@@ -106,7 +111,7 @@ describe('buildGroupedFocusStops for Show more', () => {
         const stops = buildStops([{hasMoreTransactions: true}], ['group-0'], {isOffline: true});
 
         // Then the group's expense is a stop, and Show more is not
-        expect(stopKeys(stops)).toEqual(['group-0', 'txn-0-0']);
+        expect(stopKeys(stops)).toEqual(['group-0', expenseKey(0, 0)]);
     });
 
     it('leaves Show more out once the group has loaded everything', () => {
@@ -115,7 +120,7 @@ describe('buildGroupedFocusStops for Show more', () => {
         const stops = buildStops([{hasMoreTransactions: false}], ['group-0']);
 
         // Then the group's expense is a stop, and Show more is not
-        expect(stopKeys(stops)).toEqual(['group-0', 'txn-0-0']);
+        expect(stopKeys(stops)).toEqual(['group-0', expenseKey(0, 0)]);
     });
 
     it('leaves Show more out while the spinner replaces it, unless Enter on it is waiting for the page', () => {
@@ -126,13 +131,28 @@ describe('buildGroupedFocusStops for Show more', () => {
         const stopsWithoutPending = buildStops(groups, ['group-0']);
 
         // Then Show more is not a stop
-        expect(stopKeys(stopsWithoutPending)).toEqual(['group-0', 'txn-0-0']);
+        expect(stopKeys(stopsWithoutPending)).toEqual(['group-0', expenseKey(0, 0)]);
 
         // When Enter on Show more waits for the page
         const stopsWithPending = buildStops(groups, ['group-0'], {pendingShowMoreGroupKey: 'group-0'});
 
         // Then the Show more stop stays
-        expect(stopKeys(stopsWithPending)).toEqual(['group-0', 'txn-0-0', showMoreKey]);
+        expect(stopKeys(stopsWithPending)).toEqual(['group-0', expenseKey(0, 0), showMoreKey]);
+    });
+});
+
+describe('buildGroupedFocusStops for an expense in two groups', () => {
+    it('gives each open group its own stop for the expense, so only one copy has focus at a time', () => {
+        // Given two open groups that both hold the same expense, as two violation groups can
+        const sharedExpense = {keyForList: 'txn-shared', transactionID: 'shared'};
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixtures are intentionally partial group rows
+        const listData = ['group-0', 'group-1'].map((keyForList, i) => ({keyForList, transactionsQueryJSON: {hash: 100 + i}, transactions: [sharedExpense]})) as unknown as SearchListItem[];
+
+        // When the stops are built
+        const stops = buildGroupedFocusStops({listData, expandedGroups: new Set(['group-0', 'group-1']), isOffline: false});
+
+        // Then each copy of the expense has a stop of its own
+        expect(stopKeys(stops)).toEqual(['group-0', getExpenseFocusKey('group-0', 'txn-shared'), 'group-1', getExpenseFocusKey('group-1', 'txn-shared')]);
     });
 });
 
@@ -143,8 +163,8 @@ describe('buildGroupedFocusStops for pending deletes', () => {
         const stops = buildStops([{expenseCount: 3, pendingDeleteExpenseIndexes: [1]}], ['group-0']);
 
         // Then the hidden expense takes no focus, and the expense after it takes its place in the group
-        expect(stopKeys(stops)).toEqual(['group-0', 'txn-0-0', 'txn-0-2']);
-        expect(stopWithKey(stops, 'txn-0-2').indexInGroup).toBe(1);
+        expect(stopKeys(stops)).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 2)]);
+        expect(stopWithKey(stops, expenseKey(0, 2))).toEqual(expect.objectContaining({indexInGroup: 1}));
     });
 
     it('keeps an expense pending delete offline, where it shows struck through', () => {
@@ -153,7 +173,7 @@ describe('buildGroupedFocusStops for pending deletes', () => {
         const stops = buildStops([{expenseCount: 3, pendingDeleteExpenseIndexes: [1]}], ['group-0'], {isOffline: true});
 
         // Then every expense is a stop
-        expect(stopKeys(stops)).toEqual(['group-0', 'txn-0-0', 'txn-0-1', 'txn-0-2']);
+        expect(stopKeys(stops)).toEqual(['group-0', expenseKey(0, 0), expenseKey(0, 1), expenseKey(0, 2)]);
     });
 });
 
@@ -161,13 +181,13 @@ describe('resolveGroupedFocusStopIndex', () => {
     it('keeps focus on the same stop when rows above it change', () => {
         // Given focus on an expense of the second group, below another open group
         const before = buildStops([{expenseCount: 2}, {}], ['group-0', 'group-1']);
-        const prevIndex = indexOfKey(before, 'txn-1-0');
+        const prevIndex = indexOfKey(before, expenseKey(1, 0));
 
         // When the group above closes, so the focused expense moves up
         const after = buildStops([{expenseCount: 2}, {}], ['group-1']);
 
         // Then focus follows the expense, rather than falling back to its group
-        expect(resolveGroupedFocusStopIndex(stopWithKey(before, 'txn-1-0'), prevIndex, after)).toBe(indexOfKey(after, 'txn-1-0'));
+        expect(resolveGroupedFocusStopIndex(stopWithKey(before, expenseKey(1, 0)), prevIndex, after)).toBe(indexOfKey(after, expenseKey(1, 0)));
     });
 
     it('moves from Show more to the first expense of the page it loaded', () => {
@@ -179,7 +199,7 @@ describe('resolveGroupedFocusStopIndex', () => {
         const after = buildStops([{expenseCount: 4, hasMoreTransactions: true}], ['group-0']);
 
         // Then focus lands on the first new expense rather than following Show more down
-        expect(resolveGroupedFocusStopIndex(showMore, before.indexOf(showMore), after)).toBe(indexOfKey(after, 'txn-0-2'));
+        expect(resolveGroupedFocusStopIndex(showMore, before.indexOf(showMore), after)).toBe(indexOfKey(after, expenseKey(0, 2)));
     });
 
     it("moves from Show more to the group's last expense when the page added none", () => {
@@ -191,13 +211,13 @@ describe('resolveGroupedFocusStopIndex', () => {
         const after = buildStops([{expenseCount: 2, hasMoreTransactions: false}], ['group-0']);
 
         // Then focus stays in the group, on the expense above where Show more was
-        expect(resolveGroupedFocusStopIndex(showMore, before.indexOf(showMore), after)).toBe(indexOfKey(after, 'txn-0-1'));
+        expect(resolveGroupedFocusStopIndex(showMore, before.indexOf(showMore), after)).toBe(indexOfKey(after, expenseKey(0, 1)));
     });
 
     it('moves from an expense to its group when the group closes', () => {
         // Given focus on an expense of an open group
         const before = buildStops([{expenseCount: 2}, {}], ['group-0']);
-        const expense = stopWithKey(before, 'txn-0-1');
+        const expense = stopWithKey(before, expenseKey(0, 1));
 
         // When the group closes
         const after = buildStops([{expenseCount: 2}, {}]);

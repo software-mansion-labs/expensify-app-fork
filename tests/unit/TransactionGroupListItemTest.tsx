@@ -4,10 +4,11 @@ import ComposeProviders from '@components/ComposeProviders';
 import {LocaleContextProvider} from '@components/LocaleContextProvider';
 import OnyxListItemProvider from '@components/OnyxListItemProvider';
 import ScreenWrapper from '@components/ScreenWrapper';
+import {SearchSelectionContext, useSearchSelectionContext} from '@components/Search/SearchContext';
 import {SearchContextProvider} from '@components/Search/SearchContextProvider';
 import SearchListFocusTargetContext from '@components/Search/SearchList/BaseSearchList/SearchListFocusTargetContext';
 import type {SearchListFocusTarget, SearchListFocusTargetContextValue} from '@components/Search/SearchList/BaseSearchList/SearchListFocusTargetContext';
-import {getShowMoreFocusKey} from '@components/Search/SearchList/groupedFocusStops';
+import {getExpenseFocusKey, getShowMoreFocusKey} from '@components/Search/SearchList/groupedFocusStops';
 import type {
     TransactionCategoryGroupListItemType,
     TransactionGroupListItemProps,
@@ -33,7 +34,7 @@ import ONYXKEYS from '@src/ONYXKEYS';
 import type * as CoreNavigation from '@react-navigation/core';
 
 import * as NativeNavigation from '@react-navigation/native';
-import React, {act, useState} from 'react';
+import React, {act, useMemo, useState} from 'react';
 import Onyx from 'react-native-onyx';
 
 import type * as MockUsePaymentContextUtil from '../utils/mockUsePaymentContext';
@@ -1017,6 +1018,11 @@ describe('Withdrawal group rows', () => {
     });
 });
 
+/** The focus key of expense `index` of the open Advertising group */
+function expenseFocusKey(index: number) {
+    return getExpenseFocusKey('Advertising', `focus-${index}`);
+}
+
 describe('Focus stops inside an open group', () => {
     const mockOnSelectionButtonPress = jest.fn();
     // The grouped list has a focus stop for every expense it renders.
@@ -1091,8 +1097,15 @@ describe('Focus stops inside an open group', () => {
         );
     }
 
-    const renderOpenGroup = (item: TransactionCategoryGroupListItemType, {canSelectMultiple = true, onFocus = jest.fn(), onSelectRow = jest.fn()} = {}) =>
-        render(
+    /** Selects every matching item, so each expense reads as selected */
+    function SelectEverything({children}: {children: React.ReactNode}) {
+        const selection = useSearchSelectionContext();
+        const everythingSelected = useMemo(() => ({...selection, areAllMatchingItemsSelected: true}), [selection]);
+        return <SearchSelectionContext.Provider value={everythingSelected}>{children}</SearchSelectionContext.Provider>;
+    }
+
+    const renderOpenGroup = (item: TransactionCategoryGroupListItemType, {canSelectMultiple = true, onFocus = jest.fn(), onSelectRow = jest.fn(), isEverythingSelected = false} = {}) => {
+        const groupElement = (
             <TransactionGroupListItem
                 item={item}
                 showTooltip={false}
@@ -1104,9 +1117,10 @@ describe('Focus stops inside an open group', () => {
                 canSelectMultiple={canSelectMultiple}
                 isExpanded
                 onToggle={jest.fn()}
-            />,
-            {wrapper: TestWrapper},
+            />
         );
+        return render(isEverythingSelected ? <SelectEverything>{groupElement}</SelectEverything> : groupElement, {wrapper: TestWrapper});
+    };
 
     it("keeps an expense's focus event from reaching the group row around it", async () => {
         // Given an open group
@@ -1118,7 +1132,7 @@ describe('Focus stops inside an open group', () => {
         fireEvent(screen.getAllByTestId('transaction-item-row')[0], 'focus', {nativeEvent: {}, stopPropagation});
 
         // Then the list moves focus to that expense, and the event stops there, so the group row can't take focus back
-        expect(mockMoveFocusToTarget).toHaveBeenCalledWith('focus-0', expect.anything());
+        expect(mockMoveFocusToTarget).toHaveBeenCalledWith(expenseFocusKey(0), expect.anything());
         expect(stopPropagation).toHaveBeenCalled();
     });
 
@@ -1133,7 +1147,7 @@ describe('Focus stops inside an open group', () => {
         fireEvent(screen.getAllByTestId('transaction-item-row')[0], 'focus', {nativeEvent: {}, stopPropagation});
 
         // Then the event goes on to the group row, so the list focuses the row that holds the expense
-        expect(mockMoveFocusToTarget).toHaveBeenCalledWith('focus-0', expect.anything());
+        expect(mockMoveFocusToTarget).toHaveBeenCalledWith(expenseFocusKey(0), expect.anything());
         expect(stopPropagation).not.toHaveBeenCalled();
     });
 
@@ -1144,7 +1158,7 @@ describe('Focus stops inside an open group', () => {
         await waitForBatchedUpdatesWithAct();
 
         // When Enter runs the action the second expense registered
-        act(() => registeredTargets.get('focus-1')?.activate?.());
+        act(() => registeredTargets.get(expenseFocusKey(1))?.activate?.());
 
         // Then that expense is opened, not the group that holds it
         expect(onSelectRow).toHaveBeenCalledWith(expect.objectContaining({transactionID: 'focus-1'}), true, undefined, expect.anything());
@@ -1157,7 +1171,7 @@ describe('Focus stops inside an open group', () => {
         await waitForBatchedUpdatesWithAct();
 
         // When Enter runs the action the second expense registered
-        act(() => registeredTargets.get('focus-1')?.activate?.());
+        act(() => registeredTargets.get(expenseFocusKey(1))?.activate?.());
 
         // Then that expense's selection toggles
         expect(mockOnSelectionButtonPress).toHaveBeenCalledWith(expect.objectContaining({transactionID: 'focus-1'}), expect.any(Array), undefined);
@@ -1172,9 +1186,25 @@ describe('Focus stops inside an open group', () => {
         await waitForBatchedUpdatesWithAct();
 
         // Then the expense pending delete registers without an action, while the other one has its own
-        expect(registeredTargets.has('focus-0')).toBe(true);
-        expect(registeredTargets.get('focus-0')?.activate).toBeUndefined();
-        expect(registeredTargets.get('focus-1')?.activate).toBeDefined();
+        expect(registeredTargets.has(expenseFocusKey(0))).toBe(true);
+        expect(registeredTargets.get(expenseFocusKey(0))?.activate).toBeUndefined();
+        expect(registeredTargets.get(expenseFocusKey(1))?.activate).toBeDefined();
+    });
+
+    it.each([
+        {description: 'is selected, where a tap unselects it', isSelected: true, canSelectMultiple: true, hasAction: true},
+        {description: "isn't selected, where a tap does nothing", isSelected: false, canSelectMultiple: true, hasAction: false},
+        {description: "is selected but expenses can't be selected, where a tap does nothing", isSelected: true, canSelectMultiple: false, hasAction: false},
+    ])('registers an Enter action for an expense pending delete only as a tap does: when it $description', async ({isSelected, canSelectMultiple, hasAction}) => {
+        // Given offline, where an expense pending delete shows
+        act(() => setForceOffline(true));
+
+        // When an open group renders with its first expense pending delete
+        renderOpenGroup(createCategoryGroupWithExpenses(2, true), {canSelectMultiple, isEverythingSelected: isSelected});
+        await waitForBatchedUpdatesWithAct();
+
+        // Then the expense has an Enter action exactly when a tap would do something
+        expect(registeredTargets.get(expenseFocusKey(0))?.activate !== undefined).toBe(hasAction);
     });
 
     it("registers an Enter action on Show more that fetches the group's next page", async () => {

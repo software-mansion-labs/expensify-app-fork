@@ -5,6 +5,7 @@ import {LocaleContextProvider} from '@components/LocaleContextProvider';
 import OnyxListItemProvider from '@components/OnyxListItemProvider';
 import ScrollOffsetContextProvider from '@components/ScrollOffsetContextProvider';
 import ExpenseGroupedSearchView from '@components/Search/ExpenseGroupedSearchView';
+import {getExpenseFocusKey} from '@components/Search/SearchList/groupedFocusStops';
 import type {SearchListItem} from '@components/Search/SearchList/ListItem/types';
 import {isGroupHeaderItem} from '@components/Search/SearchList/ListItem/types';
 import type {SearchColumnType, SearchQueryJSON} from '@components/Search/types';
@@ -146,6 +147,11 @@ const STABLE_QUERY_JSON: SearchQueryJSON = {
 };
 
 const STABLE_COLUMNS: SearchColumnType[] = [CONST.SEARCH.TABLE_COLUMNS.DATE, CONST.SEARCH.TABLE_COLUMNS.MERCHANT, CONST.SEARCH.TABLE_COLUMNS.TOTAL_AMOUNT, CONST.SEARCH.TABLE_COLUMNS.ACTION];
+
+/** The focus key of expense `expenseIndex` of group `groupIndex` in the test data */
+function expenseKey(groupIndex: number, expenseIndex: number) {
+    return getExpenseFocusKey(`group-${groupIndex}`, `txn-${groupIndex}-${expenseIndex}`);
+}
 
 /**
  * Builds group rows, each carrying one child transaction and a query whose hash is 100 plus its index.
@@ -347,7 +353,7 @@ describe('ExpenseGroupedSearchView arrow-key focus stops on wide layouts', () =>
         activateHeader('group-0');
 
         // Then its expense is a stop right after its header
-        expect(getFocusStopKeys()).toEqual(['header_group-0', 'txn-0-0', 'header_group-1']);
+        expect(getFocusStopKeys()).toEqual(['header_group-0', expenseKey(0, 0), 'header_group-1']);
 
         // When Enter closes it
         activateHeader('group-0');

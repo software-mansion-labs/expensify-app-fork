@@ -1,7 +1,6 @@
 /**
- * The arrow-key focus stops of the grouped expense list: each group, then the expenses and the "Show more" link of
- * every open group. An open group's expenses live inside one list row, so without these the arrow keys would jump
- * over them from one group to the next.
+ * An open group's expenses live inside one list row, so without their own focus stops the arrow keys would jump over
+ * them from one group to the next.
  */
 import isTransactionGroupListItemType from '@libs/isTransactionGroupListItemType';
 import {isTransactionPendingDelete} from '@libs/TransactionUtils';
@@ -12,17 +11,34 @@ import type {SearchListItem, TransactionGroupListItemType, TransactionListItemTy
 import getGroupShowMoreState from './ListItem/getGroupShowMoreState';
 import {isGroupChildrenContainerItem, isGroupHeaderItem} from './ListItem/types';
 
-type GroupedFocusStopKind = 'group' | 'expense' | 'showMore' | 'ungroupedRow';
-
-type GroupedFocusStop = SearchListFocusStop & {
-    kind: GroupedFocusStopKind;
+/** A group's own row */
+type GroupFocusStop = SearchListFocusStop & {
+    kind: 'group';
+    isRow: true;
 
     /** The group's own key, the same on wide and narrow layouts, unlike the key of its header row */
-    groupKey?: string;
+    groupKey: string;
+};
+
+/** An expense of an open group, or the group's "Show more" link */
+type OpenGroupFocusStop = SearchListFocusStop & {
+    kind: 'expense' | 'showMore';
+    isRow: false;
+
+    /** The group's own key, the same on wide and narrow layouts, unlike the key of its header row */
+    groupKey: string;
 
     /** An expense's position among its group's expenses, or for "Show more", the position the next page starts at */
-    indexInGroup?: number;
+    indexInGroup: number;
 };
+
+/** A row that isn't in a group */
+type UngroupedRowFocusStop = SearchListFocusStop & {
+    kind: 'ungroupedRow';
+    isRow: true;
+};
+
+type GroupedFocusStop = GroupFocusStop | OpenGroupFocusStop | UngroupedRowFocusStop;
 
 type BuildGroupedFocusStopsParams = {
     /** The rows the list renders, where wide layouts split each group into a header row and a children row */
@@ -39,6 +55,11 @@ type BuildGroupedFocusStopsParams = {
 
 function getShowMoreFocusKey(groupKey: string) {
     return `showMore_${groupKey}`;
+}
+
+/** The same expense can be in two open groups, like two violation groups, so its stop is keyed by its group too. */
+function getExpenseFocusKey(groupKey: string, transactionKeyForList: string) {
+    return `${groupKey}_${transactionKeyForList}`;
 }
 
 /** The expenses an open group shows. Online, a pending delete is hidden, so it can't take focus. */
@@ -62,11 +83,12 @@ function addOpenGroupStops(
 ) {
     const expenses = getFocusableExpenses(group, isOffline);
     for (const [indexInGroup, transaction] of expenses.entries()) {
-        stops.push({kind: 'expense', keyForList: transaction.keyForList, isRow: false, groupKey, indexInGroup, ...position});
+        stops.push({kind: 'expense', keyForList: getExpenseFocusKey(groupKey, transaction.keyForList), isRow: false, groupKey, indexInGroup, ...position});
     }
 
     const {shouldDisplayShowMoreButton} = getGroupShowMoreState({
-        // Only the grouped expense list has focus stops, and its groups always load more through their own search.
+        // Only the grouped expense list has these stops. Search renders expense report searches with their own list, so
+        // its groups always load more through their own search.
         isExpenseReportType: false,
         transactionsCount: group.transactions.length,
         hasMoreResults: group.hasMoreTransactions,
@@ -127,13 +149,12 @@ function buildGroupedFocusStops({listData, expandedGroups, isOffline, pendingSho
  */
 function resolveGroupedFocusStopIndex(prevStop: SearchListFocusStop, prevIndex: number, stops: readonly SearchListFocusStop[]): number {
     const prevGroupedStop = isGroupedFocusStop(prevStop) ? prevStop : undefined;
-    const prevGroupKey = prevGroupedStop?.groupKey;
-    const isPrevShowMore = prevGroupedStop?.kind === 'showMore';
-    const isStopInPrevGroup = (stop: SearchListFocusStop, kind: GroupedFocusStopKind): stop is GroupedFocusStop =>
-        isGroupedFocusStop(stop) && stop.kind === kind && stop.groupKey === prevGroupKey;
+    const prevGroupKey = prevGroupedStop?.kind === 'ungroupedRow' ? undefined : prevGroupedStop?.groupKey;
+    const prevShowMore = prevGroupedStop?.kind === 'showMore' ? prevGroupedStop : undefined;
+    const isExpenseInPrevGroup = (stop: SearchListFocusStop): stop is OpenGroupFocusStop => isGroupedFocusStop(stop) && stop.kind === 'expense' && stop.groupKey === prevGroupKey;
 
-    if (isPrevShowMore) {
-        const firstNewExpenseIndex = stops.findIndex((stop) => isStopInPrevGroup(stop, 'expense') && stop.indexInGroup === prevGroupedStop?.indexInGroup);
+    if (prevShowMore) {
+        const firstNewExpenseIndex = stops.findIndex((stop) => isExpenseInPrevGroup(stop) && stop.indexInGroup === prevShowMore.indexInGroup);
         if (firstNewExpenseIndex >= 0) {
             return firstNewExpenseIndex;
         }
@@ -145,11 +166,11 @@ function resolveGroupedFocusStopIndex(prevStop: SearchListFocusStop, prevIndex: 
     }
 
     if (prevGroupKey) {
-        const lastExpenseIndex = isPrevShowMore ? stops.findLastIndex((stop) => isStopInPrevGroup(stop, 'expense')) : -1;
+        const lastExpenseIndex = prevShowMore ? stops.findLastIndex(isExpenseInPrevGroup) : -1;
         if (lastExpenseIndex >= 0) {
             return lastExpenseIndex;
         }
-        const groupIndex = stops.findIndex((stop) => isStopInPrevGroup(stop, 'group'));
+        const groupIndex = stops.findIndex((stop) => isGroupedFocusStop(stop) && stop.kind === 'group' && stop.groupKey === prevGroupKey);
         if (groupIndex >= 0) {
             return groupIndex;
         }
@@ -158,5 +179,5 @@ function resolveGroupedFocusStopIndex(prevStop: SearchListFocusStop, prevIndex: 
     return Math.min(prevIndex, stops.length - 1);
 }
 
-export {buildGroupedFocusStops, resolveGroupedFocusStopIndex, getShowMoreFocusKey, getFocusableExpenses, isGroupedFocusStop};
+export {buildGroupedFocusStops, resolveGroupedFocusStopIndex, getShowMoreFocusKey, getExpenseFocusKey, getFocusableExpenses, isGroupedFocusStop};
 export type {GroupedFocusStop};

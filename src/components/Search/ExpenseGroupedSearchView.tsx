@@ -54,24 +54,28 @@ type PendingShowMore = {
 
     /** The position in the group of the first expense the page will add */
     indexInGroup: number;
+
+    /** Whether the group's search started loading the page, after which a load that adds nothing, like a failed one, ends the wait */
+    hasLoadStarted?: boolean;
 };
 
 /**
- * Whether the page a pending "Show more" asked for has arrived, or never will (offline, group closed, or nothing left
- * to load)
+ * Returns the pending "Show more" as it should be now: unchanged, marked once its page starts loading, or undefined
+ * once the page has arrived or never will (offline, group closed, nothing left to load, or a load that added nothing).
  */
-function isPendingShowMoreSettled(pendingShowMore: PendingShowMore, data: SearchListItem[], expandedGroups: ReadonlySet<string>, isOffline: boolean) {
+function getNextPendingShowMore(pendingShowMore: PendingShowMore, data: SearchListItem[], expandedGroups: ReadonlySet<string>, isOffline: boolean): PendingShowMore | undefined {
     if (isOffline || !expandedGroups.has(pendingShowMore.groupKey)) {
-        return true;
+        return undefined;
     }
     const group = data.find((item) => item.keyForList === pendingShowMore.groupKey);
     if (!group || !isTransactionGroupListItemType(group)) {
-        return true;
+        return undefined;
     }
     if (group.isLoadingTransactions) {
-        return false;
+        return pendingShowMore.hasLoadStarted ? pendingShowMore : {...pendingShowMore, hasLoadStarted: true};
     }
-    return getFocusableExpenses(group, isOffline).length > pendingShowMore.indexInGroup || !group.hasMoreTransactions;
+    const hasPageArrived = getFocusableExpenses(group, isOffline).length > pendingShowMore.indexInGroup;
+    return hasPageArrived || !group.hasMoreTransactions || pendingShowMore.hasLoadStarted ? undefined : pendingShowMore;
 }
 
 /**
@@ -170,14 +174,15 @@ function ExpenseGroupedSearchView({
     useOpenGroupsForShiftRange(shouldSplit ? expandedGroups : NO_OPEN_GROUPS);
 
     const [pendingShowMore, setPendingShowMore] = useState<PendingShowMore>();
-    if (pendingShowMore && isPendingShowMoreSettled(pendingShowMore, data, expandedGroups, isOffline)) {
-        setPendingShowMore(undefined);
+    const nextPendingShowMore = pendingShowMore && getNextPendingShowMore(pendingShowMore, data, expandedGroups, isOffline);
+    if (nextPendingShowMore !== pendingShowMore) {
+        setPendingShowMore(nextPendingShowMore);
     }
     const waitForShowMorePage = (stop: SearchListFocusStop) => {
-        if (!isGroupedFocusStop(stop) || stop.kind !== 'showMore' || !stop.groupKey) {
+        if (!isGroupedFocusStop(stop) || stop.kind !== 'showMore') {
             return;
         }
-        setPendingShowMore({groupKey: stop.groupKey, indexInGroup: stop.indexInGroup ?? 0});
+        setPendingShowMore({groupKey: stop.groupKey, indexInGroup: stop.indexInGroup});
     };
 
     const [visibleColumns] = useOnyx(ONYXKEYS.FORMS.SEARCH_ADVANCED_FILTERS_FORM, {selector: columnsSelector});

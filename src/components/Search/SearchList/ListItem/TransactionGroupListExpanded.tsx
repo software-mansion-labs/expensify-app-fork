@@ -2,6 +2,7 @@ import ActivityIndicator from '@components/ActivityIndicator';
 import OfflineWithFeedback from '@components/OfflineWithFeedback';
 import ScrollView from '@components/ScrollView';
 import {useSyncedHorizontalScroll} from '@components/Search/hooks/useSyncedHorizontalScroll';
+import {getExpenseFocusKey} from '@components/Search/SearchList/groupedFocusStops';
 import SearchTableHeader from '@components/Search/SearchTableHeader';
 import type {ListItem} from '@components/SelectionList/types';
 import Text from '@components/Text';
@@ -326,6 +327,7 @@ function TransactionGroupListExpandedImpl({
                 const reportActions = Object.values(transactionsSnapshot?.data?.[`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${transaction?.reportID}`] ?? {});
                 const isDeletedOrPendingDelete = isDeletedTransaction(transaction) || isTransactionPendingDelete(transaction);
                 const isRowDisabled = isTransactionPendingDelete(transaction) && !transaction.isSelected;
+
                 // Enter on the focused row does what a click does, so both check the same conditions.
                 const isRowPressable = !isRowDisabled && (!isDeletedOrPendingDelete || !!canSelectMultiple);
 
@@ -335,7 +337,7 @@ function TransactionGroupListExpandedImpl({
                         pendingAction={transaction.pendingAction}
                     >
                         <ExpandedTransactionPressable
-                            keyForList={transaction.keyForList}
+                            keyForList={groupKey ? getExpenseFocusKey(groupKey, transaction.keyForList) : undefined}
                             activate={isRowPressable ? () => handleOnPress(transaction) : undefined}
                             isSelected={!!transaction.isSelected}
                             isDisabled={!!transaction.isDisabled}
