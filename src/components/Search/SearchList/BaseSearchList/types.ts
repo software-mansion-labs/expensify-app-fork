@@ -73,6 +73,9 @@ type BaseSearchListProps = Pick<
     /** Picks the stop to keep focus on when the focused stop moved or left `focusStops`, or -1 for none */
     resolveFocusStopIndex?: (prevStop: SearchListFocusStop, prevIndex: number, stops: readonly SearchListFocusStop[]) => number;
 
+    /** Whether the wide layout's floating bulk action bar covers the bottom of the list */
+    isBulkActionBarVisible?: boolean;
+
     /** Called after Enter activates a nested stop */
     onActivateNestedStop?: (stop: SearchListFocusStop) => void;
 };

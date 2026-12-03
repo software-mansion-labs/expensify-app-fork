@@ -1,7 +1,3 @@
-/**
- * Scrolls the Search list just far enough to show the focus stop the arrow keys moved to, and not at all when it is
- * already in view, so stepping through an open group doesn't throw its rows out of sight.
- */
 import type {SearchListItem} from '@components/Search/SearchList/ListItem/types';
 
 import getScrollDeltaToReveal from '@libs/getScrollDeltaToReveal';
@@ -41,6 +37,10 @@ function cancelFrame(frameID: number | undefined) {
     cancelAnimationFrame(frameID);
 }
 
+/**
+ * Returns a function that scrolls the Search list just far enough to show a focus stop, and not at all when it is already
+ * in view, so stepping through an open group doesn't throw its rows out of sight.
+ */
 function useRevealFocusStop({listRef, focusTargetsRef, topInset, bottomInset, isCellEditInProgress}: UseRevealFocusStopParams) {
     const retryFrameRef = useRef<number | undefined>(undefined);
 
@@ -55,12 +55,16 @@ function useRevealFocusStop({listRef, focusTargetsRef, topInset, bottomInset, is
         }
 
         const stickyRowHeight = stop.stickyRowIndex === undefined ? 0 : (list.getLayout(stop.stickyRowIndex)?.height ?? 0);
+        // What the header, a sticky group row and the tab bar cover isn't visible.
+        const visibleTop = topInset + stickyRowHeight;
+        const visibleHeight = list.getWindowSize().height - visibleTop - bottomInset;
         const targetNode = focusTargetsRef.current.get(stop.keyForList)?.ref.current;
         const scrollableNode: unknown = list.getScrollableNode();
 
         let scrollOffset: number;
         let top: number;
         let height: number;
+        let isRowTallerThanList = false;
         if (isElement(targetNode) && isElement(scrollableNode)) {
             // The element's offset is current even right after a jump, unlike the list's own.
             scrollOffset = scrollableNode.scrollTop;
@@ -74,24 +78,31 @@ function useRevealFocusStop({listRef, focusTargetsRef, topInset, bottomInset, is
             }
             scrollOffset = list.getAbsoluteLastScrollOffset();
             top = rowLayout.y + list.getFirstItemOffset() - scrollOffset;
-            // A nested target whose row isn't rendered can't be measured yet, so the row is brought into view first.
-            height = stop.isRow ? rowLayout.height : 0;
+
+            // An open group's header is at the top of its row, and revealing a row taller than the list would show its
+            // bottom instead. Like a nested target whose row isn't rendered, it's measured again once the row is in view.
+            isRowTallerThanList = stop.isRow && rowLayout.height > visibleHeight;
+            height = stop.isRow && !isRowTallerThanList ? rowLayout.height : 0;
         }
 
-        const shouldMeasureAgain = !stop.isRow && !targetNode && canRetry;
-        // What the header, a sticky group row and the tab bar cover isn't visible, so the row is revealed below and above them.
-        const visibleTop = topInset + stickyRowHeight;
-        const delta = getScrollDeltaToReveal({top, height}, {top: visibleTop, height: list.getWindowSize().height - visibleTop - bottomInset});
-        if (delta !== 0) {
-            // Only a scroll that really happens is announced, or the list would wait for it to end until the next one.
+        const shouldMeasureAgain = (!stop.isRow || isRowTallerThanList) && !targetNode && canRetry;
+        const delta = getScrollDeltaToReveal({top, height}, {top: visibleTop, height: visibleHeight});
+
+        // The browser stops a scroll at either end of the list, so only an offset inside it really moves the list.
+        const maxScrollOffset = isElement(scrollableNode) ? scrollableNode.scrollHeight - scrollableNode.clientHeight : Infinity;
+        const nextScrollOffset = Math.max(0, Math.min(scrollOffset + delta, maxScrollOffset));
+        if (nextScrollOffset !== scrollOffset) {
+            // An announced scroll holds back FlashList's cell reordering until it ends, so only a real one is announced.
             list.announceProgrammaticScroll();
-            // The jump to a row that will be measured again isn't animated, so the second scroll starts from where the row landed.
-            list.scrollToOffset({offset: scrollOffset + delta, animated: !shouldMeasureAgain});
+
+            // A jump to a row that will be measured again isn't animated, so the second scroll starts where it landed.
+            list.scrollToOffset({offset: nextScrollOffset, animated: !shouldMeasureAgain});
         }
 
         if (!shouldMeasureAgain) {
             return;
         }
+
         // The row renders its nested targets, and they register, in the frames after it scrolls into view.
         retryFrameRef.current = requestAnimationFrame(() => {
             retryFrameRef.current = undefined;

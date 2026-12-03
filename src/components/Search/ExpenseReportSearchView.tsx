@@ -58,6 +58,7 @@ function ExpenseReportSearchView({
     onScroll,
     onViewableItemsChanged,
     contentContainerStyle,
+    isBulkActionBarVisible,
     containerStyle,
 }: ExpenseReportSearchViewProps) {
     const {type} = queryJSON;
@@ -170,6 +171,7 @@ function ExpenseReportSearchView({
                 ListFooterComponent={ListFooterComponent}
                 onLayout={onLayout}
                 contentContainerStyle={contentContainerStyle}
+                isBulkActionBarVisible={isBulkActionBarVisible}
                 newTransactions={newTransactions}
             />
         </SearchListViewLayout>

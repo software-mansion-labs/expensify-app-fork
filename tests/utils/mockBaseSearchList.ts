@@ -47,6 +47,11 @@ function getFocusStopKeys(): string[] {
     return capturedListProps.focusStops?.map((stop) => stop.keyForList) ?? [];
 }
 
+/** The focus stops the list was last rendered with, to check whether they were built again. */
+function getFocusStops() {
+    return capturedListProps.focusStops;
+}
+
 function resetMockBaseSearchList() {
     capturedListProps.onSelectRow = undefined;
     capturedListProps.data = undefined;
@@ -54,4 +59,4 @@ function resetMockBaseSearchList() {
 }
 
 export default {__esModule: true, default: MockBaseSearchList};
-export {activateListRow, getFocusStopKeys, resetMockBaseSearchList};
+export {activateListRow, getFocusStopKeys, getFocusStops, resetMockBaseSearchList};

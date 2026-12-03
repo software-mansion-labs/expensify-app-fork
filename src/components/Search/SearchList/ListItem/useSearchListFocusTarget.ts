@@ -45,7 +45,7 @@ function useSearchListFocusTarget({keyForList, activate}: SearchListFocusTargetP
     const isFocused = useIsSearchRowFocused(keyForList);
     const {moveFocusToTarget} = useSearchListFocusTargetContext();
 
-    useSyncFocus(ref, isFocused, true, true);
+    useSyncFocus(ref, isFocused, {shouldBlurOnFocusLoss: true});
     useRegisterSearchListFocusTarget(keyForList, ref, activate);
 
     const moveListFocusToTarget = (event: NativeSyntheticEvent<ExtendedTargetedEvent>) => {

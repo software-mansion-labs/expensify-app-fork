@@ -1,7 +1,3 @@
-/**
- * The Search list's keyboard focus: where the arrow keys move it, what Enter does on the focused row or nested target,
- * how a click or Tab moves it, and how it follows a stop that moved when groups open, close and load.
- */
 import {useEditingCellState} from '@components/EditableCell';
 import useTabBarCoveredHeight from '@components/Navigation/TabBarBottomContent/useTabBarCoveredHeight';
 import type {ExtendedTargetedEvent} from '@components/SelectionList/ListItem/types';
@@ -13,6 +9,7 @@ import useKeyboardShortcut from '@hooks/useKeyboardShortcut';
 import useOnyx from '@hooks/useOnyx';
 import useStableIndexedHandler from '@hooks/useStableIndexedHandler';
 import {isFocusSyncInProgress} from '@hooks/useSyncFocus';
+import useThemeStyles from '@hooks/useThemeStyles';
 
 import setSearchRowFocused from '@libs/actions/SearchRowFocus';
 import {isMobileChrome} from '@libs/Browser';
@@ -26,7 +23,7 @@ import {isModalActiveSelector} from '@src/selectors/Modal';
 import type {GestureResponderEvent, NativeSyntheticEvent} from 'react-native';
 
 import {useIsFocused} from '@react-navigation/native';
-import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {useEffect, useEffectEvent, useLayoutEffect, useRef, useState} from 'react';
 import {StyleSheet} from 'react-native';
 
 import type {SearchListFocusTarget, SearchListFocusTargetContextValue} from './SearchListFocusTargetContext';
@@ -37,8 +34,11 @@ import useRevealFocusStop from './useRevealFocusStop';
 
 type UseSearchListFocusParams = Pick<
     BaseSearchListProps,
-    'data' | 'onSelectRow' | 'ref' | 'contentContainerStyle' | 'flattenedItemsLength' | 'focusStops' | 'resolveFocusStopIndex' | 'onActivateNestedStop'
->;
+    'data' | 'onSelectRow' | 'ref' | 'contentContainerStyle' | 'flattenedItemsLength' | 'focusStops' | 'resolveFocusStopIndex' | 'onActivateNestedStop' | 'isBulkActionBarVisible'
+> & {
+    /** How much of the list's top the column header covers where it sticks inside the list */
+    stickyColumnHeaderHeight: number;
+};
 
 type UseSearchListFocus = {
     /** The focus handler for the row at an index, which stays the same between renders */
@@ -48,6 +48,10 @@ type UseSearchListFocus = {
     focusTargetContextValue: SearchListFocusTargetContextValue;
 };
 
+/**
+ * Keeps the Search list's keyboard focus on a stop rather than an index, so it follows the stop as groups open, close
+ * and load.
+ */
 function useSearchListFocus({
     data,
     onSelectRow,
@@ -57,6 +61,8 @@ function useSearchListFocus({
     focusStops,
     resolveFocusStopIndex,
     onActivateNestedStop,
+    isBulkActionBarVisible,
+    stickyColumnHeaderHeight,
 }: UseSearchListFocusParams): UseSearchListFocus {
     const hasKeyBeenPressed = useRef(false);
     const isFocused = useIsFocused();
@@ -75,11 +81,14 @@ function useSearchListFocus({
     // Where the page header floats over the list, the list reserves its height as top padding.
     const {paddingTop} = StyleSheet.flatten(contentContainerStyle) ?? {};
     const tabBarCoveredHeight = useTabBarCoveredHeight();
+    const styles = useThemeStyles();
+    const {paddingBottom: bulkActionBarCoveredHeight} = StyleSheet.flatten(styles.bulkActionBarListSpacing) ?? {};
+    const bottomInset = Math.max(tabBarCoveredHeight, isBulkActionBarVisible && typeof bulkActionBarCoveredHeight === 'number' ? bulkActionBarCoveredHeight : 0);
     const revealFocusStop = useRevealFocusStop({
         listRef: ref,
         focusTargetsRef,
-        topInset: typeof paddingTop === 'number' ? paddingTop : 0,
-        bottomInset: tabBarCoveredHeight,
+        topInset: (typeof paddingTop === 'number' ? paddingTop : 0) + stickyColumnHeaderHeight,
+        bottomInset,
         isCellEditInProgress: isEditingCell || wasRecentlyEditingCell,
     });
 
@@ -203,6 +212,7 @@ function useSearchListFocus({
     // the stop instead, moved here during render rather than in an effect, so the wrong stop never shows as focused.
     const focusedStop = focusStops && focusedIndex >= 0 ? focusStops.at(focusedIndex) : undefined;
     const [trackedFocus, setTrackedFocus] = useState<{index: number; stop?: SearchListFocusStop}>({index: -1});
+    const [replacingStop, setReplacingStop] = useState<SearchListFocusStop>();
     if (focusStops && focusedIndex >= 0) {
         if (focusedIndex !== trackedFocus.index) {
             setTrackedFocus({index: focusedIndex, stop: focusedStop});
@@ -210,12 +220,25 @@ function useSearchListFocus({
             const prevStop = trackedFocus.stop;
             const nextIndex = resolveFocusStopIndex ? resolveFocusStopIndex(prevStop, focusedIndex, focusStops) : focusStops.findIndex((stop) => stop.keyForList === prevStop.keyForList);
             const nextStop = nextIndex >= 0 ? focusStops.at(nextIndex) : undefined;
-            // Focus that had to move to another stop, like a closed group's row from one of its expenses, can land far from
-            // where the list is scrolled, so it is brought into view. A stop that only moved stays where the user left it.
-            setFocusedIndex(nextIndex, !!nextStop && nextStop.keyForList !== prevStop.keyForList);
+
+            // Focus that changed stops, like from a closed group's expense to its row, can land off screen, so it's revealed.
+            const shouldReveal = !!nextStop && nextStop.keyForList !== prevStop.keyForList;
+            if (nextIndex !== focusedIndex) {
+                setFocusedIndex(nextIndex, shouldReveal);
+            } else if (shouldReveal) {
+                // The focus manager ignores an index that didn't change, like a page's first expense replacing "Show more".
+                setReplacingStop(nextStop);
+            }
             setTrackedFocus({index: nextIndex, stop: nextStop});
         }
     }
+    const revealReplacingStop = useEffectEvent((stop: SearchListFocusStop) => revealFocusStop(stop));
+    useEffect(() => {
+        if (!replacingStop) {
+            return;
+        }
+        revealReplacingStop(replacingStop);
+    }, [replacingStop]);
 
     // Rows read their own focus by key, so a focus change doesn't invalidate every FlashList cell.
     const focusedRowKeyForList = focusedIndex >= 0 ? data.at(focusedIndex)?.keyForList : undefined;

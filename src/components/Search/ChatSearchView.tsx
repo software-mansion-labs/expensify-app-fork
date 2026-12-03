@@ -50,6 +50,7 @@ function ChatSearchView({
     onScroll,
     onViewableItemsChanged,
     contentContainerStyle,
+    isBulkActionBarVisible,
     containerStyle,
 }: ChatSearchViewProps) {
     const {type} = queryJSON;
@@ -130,6 +131,7 @@ function ChatSearchView({
                 ListFooterComponent={ListFooterComponent}
                 onLayout={onLayout}
                 contentContainerStyle={contentContainerStyle}
+                isBulkActionBarVisible={isBulkActionBarVisible}
                 newTransactions={newTransactions}
             />
         </SearchListViewLayout>

@@ -70,6 +70,9 @@ type CommonSearchViewProps = {
 
     contentContainerStyle: StyleProp<ViewStyle>;
     containerStyle: StyleProp<ViewStyle>;
+
+    /** Whether the wide layout's floating bulk action bar covers the bottom of the list */
+    isBulkActionBarVisible?: boolean;
 };
 
 /** Extra props specific to the transaction views (expense/invoice/trip): attendee tracking and card rendering. */

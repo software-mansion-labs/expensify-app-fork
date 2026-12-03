@@ -2,6 +2,7 @@ import Icon from '@components/Icon';
 import {easing} from '@components/Modal/ReanimatedModal/utils';
 import {PressableWithFeedback} from '@components/Pressable';
 
+import {EXPAND_COLLAPSE_DURATION} from '@hooks/useExpandCollapseAnimation';
 import {useMemoizedLazyExpensifyIcons} from '@hooks/useLazyAsset';
 import useResponsiveLayout from '@hooks/useResponsiveLayout';
 import useTheme from '@hooks/useTheme';
@@ -62,7 +63,7 @@ function AnimatedCollapsible({
     children,
     header,
     description,
-    duration = 300,
+    duration = EXPAND_COLLAPSE_DURATION,
     style,
     headerStyle,
     headerRef,

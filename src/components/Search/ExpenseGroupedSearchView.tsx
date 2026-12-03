@@ -77,6 +77,7 @@ function ExpenseGroupedSearchView({
     onScroll,
     onViewableItemsChanged,
     contentContainerStyle,
+    isBulkActionBarVisible,
     containerStyle,
 }: ExpenseGroupedSearchViewProps) {
     const {type, groupBy} = queryJSON;
@@ -93,9 +94,7 @@ function ExpenseGroupedSearchView({
     const {windowWidth} = useWindowDimensions();
 
     // Wide web layouts split each group into a sticky header row plus an expandable children-container row.
-    // Computed here (not from the shared hook) because the split list feeds back into the hook as `listData`.
     const shouldSplit = !!groupBy && isLargeScreenWidth && getPlatform() === CONST.PLATFORM.WEB;
-    const {splitData: listData, stickyHeaderIndices} = shouldSplit ? splitGroupsIntoPairs(data) : {splitData: data, stickyHeaderIndices: undefined};
 
     const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
     // Fetch on open here rather than in the row, because the list reuses rows as it scrolls, and a reused row that lands
@@ -142,8 +141,6 @@ function ExpenseGroupedSearchView({
 
     // Only the split layout renders children as their own rows.
     useOpenGroupsForShiftRange(shouldSplit ? expandedGroups : NO_OPEN_GROUPS);
-
-    const focusStops = buildGroupedFocusStops({listData});
 
     const [visibleColumns] = useOnyx(ONYXKEYS.FORMS.SEARCH_ADVANCED_FILTERS_FORM, {selector: columnsSelector});
 
@@ -192,6 +189,11 @@ function ExpenseGroupedSearchView({
         flattenedTransactions.reduce((acc, item) => acc + (isRowSelected(item.keyForList, selectedTransactions) ? 1 : 0), 0) +
         emptyReports.reduce((acc, item) => acc + (isRowSelected(item.keyForList, selectedTransactions) ? 1 : 0), 0);
     const totalItems = flattenedTransactions.filter((item) => !isRowDeleted(item)).length + emptyReports.filter((item) => !isRowDeleted(item)).length;
+
+    // Built after the hooks and the selection counts, so React Compiler keeps it until the rows change. It doesn't keep a
+    // value built before a hook call, and would rebuild one built with the counts on every selection change.
+    const {splitData: listData, stickyHeaderIndices} = shouldSplit ? splitGroupsIntoPairs(data) : {splitData: data, stickyHeaderIndices: undefined};
+    const focusStops = buildGroupedFocusStops({listData});
 
     // Visibility is computed over the rendered (possibly split) list.
     const isItemVisible = (item: SearchListItem) => !isRowDeleted(item) || isOffline;
@@ -358,6 +360,7 @@ function ExpenseGroupedSearchView({
                 ListFooterComponent={ListFooterComponent}
                 onLayout={onLayout}
                 contentContainerStyle={contentContainerStyle}
+                isBulkActionBarVisible={isBulkActionBarVisible}
                 newTransactions={newTransactions}
                 isAttendeesEnabledForMovingPolicy={isAttendeesEnabledForMovingPolicy}
                 nonPersonalAndWorkspaceCards={nonPersonalAndWorkspaceCards}

@@ -1,8 +1,4 @@
-/**
- * Lets a focus stop nested inside a list row, such as an open group's expense, tell the list it took focus, and hand
- * the list what Enter does on it and the element to scroll into view. The list owns the arrow-key focus, but only the
- * row knows where its nested targets are.
- */
+/** Lets targets nested in a row, like an open group's expenses, join the list's arrow-key focus, since only the row knows where they are */
 import type {ExtendedTargetedEvent} from '@components/SelectionList/ListItem/types';
 
 import type {ComponentRef, RefObject} from 'react';

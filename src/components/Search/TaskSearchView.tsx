@@ -49,6 +49,7 @@ function TaskSearchView({
     onScroll,
     onViewableItemsChanged,
     contentContainerStyle,
+    isBulkActionBarVisible,
     containerStyle,
 }: TaskSearchViewProps) {
     const {type} = queryJSON;
@@ -133,6 +134,7 @@ function TaskSearchView({
                 ListFooterComponent={ListFooterComponent}
                 onLayout={onLayout}
                 contentContainerStyle={contentContainerStyle}
+                isBulkActionBarVisible={isBulkActionBarVisible}
                 newTransactions={newTransactions}
             />
         </SearchListViewLayout>

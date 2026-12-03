@@ -73,6 +73,7 @@ function BaseSearchList({
     focusStops,
     resolveFocusStopIndex,
     onActivateNestedStop,
+    isBulkActionBarVisible,
 }: BaseSearchListProps) {
     const styles = useThemeStyles();
     const tabRootScrollProps = useTabRootScrollProps(contentContainerStyle);
@@ -85,6 +86,10 @@ function BaseSearchList({
     const [listContentHeight, setListContentHeight] = useState(0);
     const scrollLockStyle = useSearchListScrollLockStyle(listContentHeight - listHeight > 1);
 
+    // Where the list scrolls both ways, the column header sticks inside it and covers the top of its rows.
+    const [stickyColumnHeaderHeight, setStickyColumnHeaderHeight] = useState(0);
+    const shouldMeasureColumnHeader = isListScrollingBothAxes && !!selectionTopBar;
+
     const {getOnFocus, focusTargetContextValue} = useSearchListFocus({
         data,
         onSelectRow,
@@ -94,6 +99,8 @@ function BaseSearchList({
         focusStops,
         resolveFocusStopIndex,
         onActivateNestedStop,
+        isBulkActionBarVisible,
+        stickyColumnHeaderHeight: shouldMeasureColumnHeader ? stickyColumnHeaderHeight : 0,
     });
 
     const renderItemWithKeyboardFocus = ({item, index}: {item: SearchListItem; index: number}) => renderItem(item, index, getOnFocus(index));
@@ -111,6 +118,16 @@ function BaseSearchList({
 
     // The top bar scrolls with the rows under a scroll-away header, and when it holds the sticky column header.
     const isTopBarInList = isUnderScrollAwayHeader || isListScrollingBothAxes;
+
+    const getListHeader = () => {
+        if (!isTopBarInList) {
+            return undefined;
+        }
+        if (!shouldMeasureColumnHeader) {
+            return selectionTopBar;
+        }
+        return <View onLayout={(event) => setStickyColumnHeaderHeight(event.nativeEvent.layout.height)}>{selectionTopBar}</View>;
+    };
 
     const getOverrideProps = () => {
         if (isListScrollingBothAxes) {
@@ -134,7 +151,7 @@ function BaseSearchList({
                 extraData={extraData}
                 onEndReached={onEndReached}
                 onEndReachedThreshold={onEndReachedThreshold}
-                ListHeaderComponent={isTopBarInList ? selectionTopBar : undefined}
+                ListHeaderComponent={getListHeader()}
                 ListHeaderComponentStyle={isListScrollingBothAxes ? [STICKY_COLUMN_HEADER_STYLE, styles.appBG] : undefined}
                 ListFooterComponent={ListFooterComponent}
                 onViewableItemsChanged={onViewableItemsChanged}

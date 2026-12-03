@@ -15,6 +15,9 @@ const ROW_HEIGHT = 48;
 const VIEWPORT_HEIGHT = 480;
 const LIST_WIDTH = 800;
 
+/** How tall the list's content is, so it can scroll by up to this minus VIEWPORT_HEIGHT */
+const CONTENT_HEIGHT = 100 * ROW_HEIGHT;
+
 /**
  * A list scrolled to `scrollOffset`, whose rows are ROW_HEIGHT tall and start right at the top of its content.
  * On web, `scrollableNode` is the element that scrolls.
@@ -47,6 +50,16 @@ function createElementAt(top: number, height: number) {
     const element = document.createElement('div');
     jest.spyOn(element, 'getBoundingClientRect').mockReturnValue({x: 0, y: top, top, left: 0, right: LIST_WIDTH, bottom: top + height, width: LIST_WIDTH, height, toJSON: () => ({})});
     return element;
+}
+
+/** The element a list scrolls on web, starting `top` pixels below the top of the page and scrolled by `scrollTop` */
+function createScroller(top: number, scrollTop: number) {
+    const scroller = createElementAt(top, VIEWPORT_HEIGHT);
+    scroller.scrollTop = scrollTop;
+    // jsdom doesn't lay elements out, so the sizes the scroll range comes from are set by hand.
+    Object.defineProperty(scroller, 'scrollHeight', {value: CONTENT_HEIGHT});
+    Object.defineProperty(scroller, 'clientHeight', {value: VIEWPORT_HEIGHT});
+    return scroller;
 }
 
 function createFocusTarget(element: HTMLElement): SearchListFocusTarget {
@@ -143,37 +156,44 @@ describe('useRevealFocusStop', () => {
 
     it("measures a nested stop's own element on web, rather than the row that holds it", () => {
         // Given a list on web whose scroller starts 100px down the page and is scrolled 500px, and an expense in row 0 whose
-        // element sits 460px into the viewport, so its bottom 28px are cut off, although row 0 itself is at the top
-        const scrollableNode = createElementAt(100, VIEWPORT_HEIGHT);
-        scrollableNode.scrollTop = 500;
+        // element starts 28px less than a row above the viewport's bottom, so its bottom 28px are cut off, although row 0
+        // itself is at the top
+        const scrollerTop = 100;
+        const scrollTop = 500;
+        const cutOffHeight = 28;
+        const scrollableNode = createScroller(scrollerTop, scrollTop);
         const {list, listRef} = createList(0, scrollableNode);
-        const focusTargets = new Map([['expense-1', createFocusTarget(createElementAt(560, ROW_HEIGHT))]]);
+        const expenseTop = scrollerTop + VIEWPORT_HEIGHT - ROW_HEIGHT + cutOffHeight;
+        const focusTargets = new Map([['expense-1', createFocusTarget(createElementAt(expenseTop, ROW_HEIGHT))]]);
         const revealFocusStop = renderReveal(listRef, {focusTargets});
 
         // When focus moves to the expense
         revealFocusStop({keyForList: 'expense-1', rowIndex: 0, isRow: false});
 
         // Then the list scrolls from the scroller's own offset by the part of the expense that was cut off, plus the gap
-        expect(list.scrollToOffset).toHaveBeenCalledWith({offset: 528 + EXTRA_SCROLL_PADDING, animated: true});
+        expect(list.scrollToOffset).toHaveBeenCalledWith({offset: scrollTop + cutOffHeight + EXTRA_SCROLL_PADDING, animated: true});
     });
 
     it('scrolls to a nested stop once its row renders it, after bringing the row into view', () => {
         // Given a list on web at the top, and an expense of the group in row 20, which isn't rendered yet
         jest.useFakeTimers();
-        const scrollableNode = createElementAt(0, VIEWPORT_HEIGHT);
+        const scrollableNode = createScroller(0, 0);
         const {list, listRef} = createList(0, scrollableNode);
         const focusTargets = new Map<string, SearchListFocusTarget>();
         const revealFocusStop = renderReveal(listRef, {focusTargets});
 
-        // When focus moves to the expense, and its row renders it after jumping into view
+        // When focus moves to the expense, and its row renders it after jumping into view, with the expense's bottom
+        // cutOffHeight below the viewport's bottom gap
         revealFocusStop({keyForList: 'expense-1', rowIndex: 20, isRow: false});
-        scrollableNode.scrollTop = 20 * ROW_HEIGHT - VIEWPORT_HEIGHT;
-        focusTargets.set('expense-1', createFocusTarget(createElementAt(450, ROW_HEIGHT)));
+        const rowScrollOffset = 20 * ROW_HEIGHT - VIEWPORT_HEIGHT + EXTRA_SCROLL_PADDING;
+        scrollableNode.scrollTop = rowScrollOffset;
+        const cutOffHeight = 18;
+        focusTargets.set('expense-1', createFocusTarget(createElementAt(VIEWPORT_HEIGHT - EXTRA_SCROLL_PADDING - ROW_HEIGHT + cutOffHeight, ROW_HEIGHT)));
         jest.runOnlyPendingTimers();
 
         // Then the list first jumps to the row without animating, then scrolls the measured expense fully into view
-        expect(list.scrollToOffset).toHaveBeenNthCalledWith(1, {offset: 20 * ROW_HEIGHT - VIEWPORT_HEIGHT + EXTRA_SCROLL_PADDING, animated: false});
-        expect(list.scrollToOffset).toHaveBeenNthCalledWith(2, {offset: 20 * ROW_HEIGHT - VIEWPORT_HEIGHT + EXTRA_SCROLL_PADDING + 18, animated: true});
+        expect(list.scrollToOffset).toHaveBeenNthCalledWith(1, {offset: rowScrollOffset, animated: false});
+        expect(list.scrollToOffset).toHaveBeenNthCalledWith(2, {offset: rowScrollOffset + cutOffHeight, animated: true});
     });
 
     it("doesn't scroll while a cell is edited", () => {
@@ -186,5 +206,52 @@ describe('useRevealFocusStop', () => {
 
         // Then the list stays put, so the cell isn't moved out from under the cursor
         expect(list.scrollToOffset).not.toHaveBeenCalled();
+    });
+
+    it("doesn't announce a scroll past the top of the list, which the browser wouldn't make", () => {
+        // Given a list on web at the top
+        const {list, listRef} = createList(0, createScroller(0, 0));
+        const revealFocusStop = renderReveal(listRef);
+
+        // When focus moves to row 0, which only the gap above it would scroll to
+        revealFocusStop(rowStop(0));
+
+        // Then nothing scrolls, so FlashList isn't left waiting for a scroll to end
+        expect(list.scrollToOffset).not.toHaveBeenCalled();
+        expect(list.announceProgrammaticScroll).not.toHaveBeenCalled();
+    });
+
+    it('stops at the end of the list when the gap below the last row would scroll past it', () => {
+        // Given a list on web scrolled to just above its end, with the last row cut off at the bottom
+        const maxScrollOffset = CONTENT_HEIGHT - VIEWPORT_HEIGHT;
+        const {list, listRef} = createList(maxScrollOffset - 1, createScroller(0, maxScrollOffset - 1));
+        const revealFocusStop = renderReveal(listRef);
+
+        // When focus moves to the last row
+        revealFocusStop(rowStop(CONTENT_HEIGHT / ROW_HEIGHT - 1));
+
+        // Then the list scrolls only to its end
+        expect(list.scrollToOffset).toHaveBeenCalledWith({offset: maxScrollOffset, animated: true});
+    });
+
+    it("brings an open group taller than the list in by its top, then measures its header once it's rendered", () => {
+        // Given a list on web at the top, and an open group in row 20 taller than the list, whose header isn't rendered
+        jest.useFakeTimers();
+        const scrollableNode = createScroller(0, 0);
+        const {list, listRef} = createList(0, scrollableNode);
+        const groupTop = 20 * ROW_HEIGHT;
+        list.getLayout.mockImplementation((index: number) => ({x: 0, y: index * ROW_HEIGHT, width: LIST_WIDTH, height: index === 20 ? 2 * VIEWPORT_HEIGHT : ROW_HEIGHT}));
+        const focusTargets = new Map<string, SearchListFocusTarget>();
+        const revealFocusStop = renderReveal(listRef, {focusTargets});
+
+        // When focus moves to the group, and its header renders after the jump at the top of the list
+        revealFocusStop(rowStop(20));
+        scrollableNode.scrollTop = groupTop - VIEWPORT_HEIGHT + EXTRA_SCROLL_PADDING;
+        focusTargets.set('row-20', createFocusTarget(createElementAt(VIEWPORT_HEIGHT - EXTRA_SCROLL_PADDING, ROW_HEIGHT)));
+        jest.runOnlyPendingTimers();
+
+        // Then the list first jumps to the group's top instead of its bottom, then scrolls its whole header into view
+        expect(list.scrollToOffset).toHaveBeenNthCalledWith(1, {offset: groupTop - VIEWPORT_HEIGHT + EXTRA_SCROLL_PADDING, animated: false});
+        expect(list.scrollToOffset).toHaveBeenNthCalledWith(2, {offset: groupTop - VIEWPORT_HEIGHT + EXTRA_SCROLL_PADDING + ROW_HEIGHT, animated: true});
     });
 });

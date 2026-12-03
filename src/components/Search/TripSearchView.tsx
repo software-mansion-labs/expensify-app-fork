@@ -49,6 +49,7 @@ function TripSearchView({
     onScroll,
     onViewableItemsChanged,
     contentContainerStyle,
+    isBulkActionBarVisible,
     containerStyle,
 }: TripSearchViewProps) {
     const {type} = queryJSON;
@@ -132,6 +133,7 @@ function TripSearchView({
                 ListFooterComponent={ListFooterComponent}
                 onLayout={onLayout}
                 contentContainerStyle={contentContainerStyle}
+                isBulkActionBarVisible={isBulkActionBarVisible}
                 newTransactions={newTransactions}
             />
         </SearchListViewLayout>

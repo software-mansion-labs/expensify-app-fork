@@ -38,8 +38,9 @@ let mockTabBarCoveredHeight = 0;
 jest.mock('@components/Navigation/TabBarBottomContent/useTabBarCoveredHeight', () => () => mockTabBarCoveredHeight);
 
 let mockIsFocusSyncInProgress = false;
-jest.mock('@hooks/useSyncFocus/useSyncFocusImplementation', () => ({
-    ...jest.requireActual<Record<string, unknown>>('@hooks/useSyncFocus/useSyncFocusImplementation'),
+jest.mock('@hooks/useSyncFocus', () => ({
+    __esModule: true,
+    default: jest.requireActual<{default: unknown}>('@hooks/useSyncFocus').default,
     isFocusSyncInProgress: () => mockIsFocusSyncInProgress,
 }));
 
@@ -123,7 +124,8 @@ function renderList(
         onActivateNestedStop = jest.fn(),
         resolveFocusStopIndex,
         contentContainerStyle,
-    }: Partial<Pick<BaseSearchListProps, 'onSelectRow' | 'onActivateNestedStop' | 'resolveFocusStopIndex' | 'contentContainerStyle'>> = {},
+        isBulkActionBarVisible,
+    }: Partial<Pick<BaseSearchListProps, 'onSelectRow' | 'onActivateNestedStop' | 'resolveFocusStopIndex' | 'contentContainerStyle' | 'isBulkActionBarVisible'>> = {},
 ) {
     const ref = createRef<FlashListRef<SearchListItem>>();
     const renderItem: BaseSearchListProps['renderItem'] = (item, index, onFocus) => (
@@ -145,6 +147,7 @@ function renderList(
             onActivateNestedStop={onActivateNestedStop}
             resolveFocusStopIndex={resolveFocusStopIndex}
             contentContainerStyle={contentContainerStyle}
+            isBulkActionBarVisible={isBulkActionBarVisible}
         />
     );
     const result = render(listElement(focusStops));
@@ -154,8 +157,9 @@ function renderList(
 function pressKey(shortcutKey: string) {
     act(() => {
         const shortcut = shortcuts[shortcutKey];
+        // A key the list isn't listening to would do nothing, which a test for Enter doing nothing must not mistake for a pass.
         if (!shortcut?.isActive) {
-            return;
+            throw new Error(`The ${shortcutKey} shortcut isn't active`);
         }
         shortcut.callback({stopPropagation: () => {}});
     });
@@ -288,7 +292,7 @@ describe('BaseSearchList with focus stops', () => {
     });
 
     it('does nothing on Enter on a nested stop that registered no action', () => {
-        // Given focus on a nested stop whose element never registered, as for an expense pending delete
+        // Given focus on a nested stop with no Enter action, like an expense pending delete
         const onActivateNestedStop = jest.fn();
         const unregisteredStop: SearchListFocusStop = {...EXPENSE_STOP, keyForList: 'txn-unregistered'};
         renderList([GROUP_0_STOP, EXPENSE_STOP, unregisteredStop, GROUP_1_STOP], {onActivateNestedStop});
@@ -314,6 +318,45 @@ describe('BaseSearchList with focus stops', () => {
 
         // Then the scroll keeps rows clear of both, and holds off while editing has only just ended
         expect(mockUseRevealFocusStop).toHaveBeenLastCalledWith(expect.objectContaining({topInset: 100, bottomInset: 80, isCellEditInProgress: true}));
+    });
+
+    it('keeps rows clear of the floating bulk action bar while a selection shows it', () => {
+        // Given a wide layout, which has no tab bar, and no selection
+        renderList(STOPS_WITH_OPEN_GROUP);
+        expect(mockUseRevealFocusStop).toHaveBeenLastCalledWith(expect.objectContaining({bottomInset: 0}));
+
+        // When a selection shows the bulk action bar over the bottom of the list
+        renderList(STOPS_WITH_OPEN_GROUP, {isBulkActionBarVisible: true});
+
+        // Then the scroll keeps rows above the bar
+        expect(mockUseRevealFocusStop).toHaveBeenLastCalledWith(expect.not.objectContaining({bottomInset: 0}));
+    });
+
+    it('keeps rows clear of the tab bar when it covers more than the bulk action bar', () => {
+        // Given a tab bar taller than the bulk action bar
+        mockTabBarCoveredHeight = 1000;
+
+        // When the list renders with a selection that shows the bar
+        renderList(STOPS_WITH_OPEN_GROUP, {isBulkActionBarVisible: true});
+
+        // Then the scroll keeps rows above whichever covers more
+        expect(mockUseRevealFocusStop).toHaveBeenLastCalledWith(expect.objectContaining({bottomInset: 1000}));
+    });
+
+    it('reveals a stop that replaced the focused one at the same position', () => {
+        // Given focus on the open group's expense, with a resolver that keeps focus at the same position, as one that
+        // moves from "Show more" to the first expense of the page it loaded does
+        const {rerenderWithStops} = renderList(STOPS_WITH_OPEN_GROUP, {resolveFocusStopIndex: (prevStop, prevIndex) => prevIndex});
+        pressKey('ArrowDown');
+        pressKey('ArrowDown');
+        mockRevealFocusStop.mockClear();
+
+        // When another stop takes the expense's place
+        const replacingStop: SearchListFocusStop = {...EXPENSE_STOP, keyForList: 'txn-1'};
+        rerenderWithStops([GROUP_0_STOP, replacingStop, GROUP_1_STOP]);
+
+        // Then the list scrolls to it, although the focused position didn't change
+        expect(mockRevealFocusStop).toHaveBeenCalledWith(replacingStop);
     });
 });
 
@@ -386,5 +429,35 @@ describe('BaseSearchList without focus stops', () => {
 
         // Then the second row is revealed as a row stop, so it only scrolls as far as needed and clears the floating header
         expect(mockRevealFocusStop).toHaveBeenLastCalledWith({keyForList: 'group-1', rowIndex: 1, isRow: true});
+    });
+
+    it('selects the focused row on Enter', () => {
+        // Given a list that moves focus from row to row, with focus on the second row
+        const onSelectRow = jest.fn();
+        renderList(undefined, {onSelectRow});
+        pressKey('ArrowDown');
+        pressKey('ArrowDown');
+
+        // When Enter is pressed
+        pressKey('Enter');
+
+        // Then that row is selected
+        expect(onSelectRow).toHaveBeenCalledWith(DATA.at(1));
+    });
+
+    it('moves focus to a row that takes focus by Tab or click, without scrolling', () => {
+        // Given a list that moves focus from row to row, with focus on the first row
+        const onSelectRow = jest.fn();
+        renderList(undefined, {onSelectRow});
+        pressKey('ArrowDown');
+        mockRevealFocusStop.mockClear();
+
+        // When the second row takes focus, as Tab or a click gives it
+        fireEvent(screen.getByTestId('row-group-1'), 'focus', {nativeEvent: {}, stopPropagation: jest.fn()});
+
+        // Then focus moves there without scrolling, and Enter selects it
+        expect(mockRevealFocusStop).not.toHaveBeenCalled();
+        pressKey('Enter');
+        expect(onSelectRow).toHaveBeenCalledWith(DATA.at(1));
     });
 });

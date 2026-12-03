@@ -1726,6 +1726,7 @@ function Search({
         tableHeaderVisible,
         contentContainerStyle: [styles.pb3, shouldReserveBulkActionBarSpace && styles.bulkActionBarListSpacing, contentContainerStyle],
         containerStyle: [styles.pv0],
+        isBulkActionBarVisible: shouldReserveBulkActionBarSpace,
         onScroll: onSearchListScroll,
         onViewableItemsChanged,
         onEndReached: fetchMoreResults,
