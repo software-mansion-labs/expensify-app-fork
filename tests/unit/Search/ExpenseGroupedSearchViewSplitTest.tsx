@@ -23,7 +23,7 @@ import Onyx from 'react-native-onyx';
 
 import type MockBaseSearchListModule from '../../utils/mockBaseSearchList';
 
-import {activateListRow, resetMockBaseSearchList} from '../../utils/mockBaseSearchList';
+import {activateListRow, getFocusStopKeys, resetMockBaseSearchList} from '../../utils/mockBaseSearchList';
 import * as TestHelper from '../../utils/TestHelper';
 import waitForBatchedUpdates from '../../utils/waitForBatchedUpdates';
 import wrapOnyxWithWaitForBatchedUpdates from '../../utils/wrapOnyxWithWaitForBatchedUpdates';
@@ -333,5 +333,22 @@ describe('ExpenseGroupedSearchView Enter on a focused group header', () => {
         // Then it neither opens nor selects anything
         expect(isGroupExpanded('group-0')).toBe(false);
         expect(onSelectRow).not.toHaveBeenCalled();
+    });
+});
+
+describe('ExpenseGroupedSearchView arrow-key focus stops on wide layouts', () => {
+    it('skips the children rows, so focus goes from one group header to the next', async () => {
+        // Given two closed groups, each split into a header row and a children row
+        renderView(createMockGroupData([{}, {}]));
+        await waitForBatchedUpdates();
+
+        // Then only the headers are stops
+        expect(getFocusStopKeys()).toEqual(['header_group-0', 'header_group-1']);
+
+        // When the first group opens, the way Enter on its header opens it
+        activateHeader('group-0');
+
+        // Then the arrow keys still go from its header straight to the next one
+        expect(getFocusStopKeys()).toEqual(['header_group-0', 'header_group-1']);
     });
 });

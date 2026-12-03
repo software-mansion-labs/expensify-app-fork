@@ -19,6 +19,7 @@ import Animated from 'react-native-reanimated';
 
 import type BaseSearchListProps from './types';
 
+import SearchListFocusTargetContext from './SearchListFocusTargetContext';
 import useSearchListFocus from './useSearchListFocus';
 
 const AnimatedFlashListComponent = Animated.createAnimatedComponent(FlashList<SearchListItem>);
@@ -54,7 +55,6 @@ function BaseSearchList({
     keyExtractor,
     onScroll,
     ref,
-    scrollToIndex,
     onEndReached,
     onEndReachedThreshold,
     selectionTopBar,
@@ -69,8 +69,10 @@ function BaseSearchList({
     stickyHeaderIndices,
     stickyHeaderConfig,
     getItemType,
-    disabledIndexes,
     overrideItemLayout,
+    focusStops,
+    resolveFocusStopIndex,
+    onActivateNestedStop,
 }: BaseSearchListProps) {
     const styles = useThemeStyles();
     const tabRootScrollProps = useTabRootScrollProps(contentContainerStyle);
@@ -82,7 +84,17 @@ function BaseSearchList({
     const [listHeight, setListHeight] = useState(0);
     const [listContentHeight, setListContentHeight] = useState(0);
     const scrollLockStyle = useSearchListScrollLockStyle(listContentHeight - listHeight > 1);
-    const {getOnFocus} = useSearchListFocus({data, onSelectRow, ref, scrollToIndex, flattenedItemsLength, disabledIndexes});
+
+    const {getOnFocus, focusTargetContextValue} = useSearchListFocus({
+        data,
+        onSelectRow,
+        ref,
+        contentContainerStyle,
+        flattenedItemsLength,
+        focusStops,
+        resolveFocusStopIndex,
+        onActivateNestedStop,
+    });
 
     const renderItemWithKeyboardFocus = ({item, index}: {item: SearchListItem; index: number}) => renderItem(item, index, getOnFocus(index));
 
@@ -109,7 +121,7 @@ function BaseSearchList({
     };
 
     return (
-        <>
+        <SearchListFocusTargetContext.Provider value={focusTargetContextValue}>
             {!isTopBarInList && selectionTopBar}
             <AnimatedFlashListComponent
                 data={data}
@@ -141,7 +153,7 @@ function BaseSearchList({
                 overrideItemLayout={overrideItemLayout}
                 overrideProps={getOverrideProps()}
             />
-        </>
+        </SearchListFocusTargetContext.Provider>
     );
 }
 
