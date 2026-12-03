@@ -3,6 +3,8 @@ import {act, fireEvent, render, screen} from '@testing-library/react-native';
 import {PressableWithFeedback} from '@components/Pressable';
 import type BaseSearchListProps from '@components/Search/SearchList/BaseSearchList/types';
 import type {SearchListFocusStop} from '@components/Search/SearchList/BaseSearchList/types';
+import {resolveGroupedFocusStopIndex} from '@components/Search/SearchList/groupedFocusStops';
+import type {GroupedFocusStop} from '@components/Search/SearchList/groupedFocusStops';
 import type {SearchListItem} from '@components/Search/SearchList/ListItem/types';
 import useSearchListFocusTarget from '@components/Search/SearchList/ListItem/useSearchListFocusTarget';
 import type {ListItemFocusEventHandler} from '@components/SelectionList/ListItem/types';
@@ -69,18 +71,14 @@ const BaseSearchList = jest.requireActual<{default: React.ComponentType<BaseSear
 // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test rows only need their keys
 const DATA = [{keyForList: 'group-0'}, {keyForList: 'group-1'}] as SearchListItem[];
 
-const GROUP_0_STOP: SearchListFocusStop = {keyForList: 'group-0', rowIndex: 0, isRow: true};
-const GROUP_1_STOP: SearchListFocusStop = {keyForList: 'group-1', rowIndex: 1, isRow: true};
-const EXPENSE_STOP: SearchListFocusStop = {keyForList: 'txn-0', rowIndex: 0, isRow: false};
+const GROUP_0_STOP: GroupedFocusStop = {kind: 'group', keyForList: 'group-0', rowIndex: 0, isRow: true, groupKey: 'group-0'};
+const GROUP_1_STOP: GroupedFocusStop = {kind: 'group', keyForList: 'group-1', rowIndex: 1, isRow: true, groupKey: 'group-1'};
+const EXPENSE_STOP: GroupedFocusStop = {kind: 'expense', keyForList: 'txn-0', rowIndex: 0, isRow: false, groupKey: 'group-0', indexInGroup: 0};
 
 /** The first group is open with one expense inside its row, and the second group is closed. */
-const STOPS_WITH_OPEN_GROUP: SearchListFocusStop[] = [GROUP_0_STOP, EXPENSE_STOP, GROUP_1_STOP];
+const STOPS_WITH_OPEN_GROUP: GroupedFocusStop[] = [GROUP_0_STOP, EXPENSE_STOP, GROUP_1_STOP];
 
-const STOPS_WITH_CLOSED_GROUP: SearchListFocusStop[] = [GROUP_0_STOP, GROUP_1_STOP];
-
-/** Moves focus that lost its stop to the row that held it, as a list does for an expense whose group closed */
-const resolveToHoldingRow = (prevStop: SearchListFocusStop, prevIndex: number, stops: readonly SearchListFocusStop[]) =>
-    stops.findIndex((stop) => stop.isRow && stop.rowIndex === prevStop.rowIndex);
+const STOPS_WITH_CLOSED_GROUP: GroupedFocusStop[] = [GROUP_0_STOP, GROUP_1_STOP];
 
 const activateExpense = jest.fn();
 
@@ -278,8 +276,8 @@ describe('BaseSearchList with focus stops', () => {
     });
 
     it('brings the group into view when it closes under its focused expense', () => {
-        // Given focus on the open group's expense, with a focus resolver that moves focus to the row holding the stop
-        const {rerenderWithStops} = renderList(STOPS_WITH_OPEN_GROUP, {resolveFocusStopIndex: resolveToHoldingRow});
+        // Given focus on the open group's expense, with the grouped list's focus resolver
+        const {rerenderWithStops} = renderList(STOPS_WITH_OPEN_GROUP, {resolveFocusStopIndex: resolveGroupedFocusStopIndex});
         pressKey('ArrowDown');
         pressKey('ArrowDown');
         mockRevealFocusStop.mockClear();
@@ -294,7 +292,7 @@ describe('BaseSearchList with focus stops', () => {
     it('does nothing on Enter on a nested stop that registered no action', () => {
         // Given focus on a nested stop with no Enter action, like an expense pending delete
         const onActivateNestedStop = jest.fn();
-        const unregisteredStop: SearchListFocusStop = {...EXPENSE_STOP, keyForList: 'txn-unregistered'};
+        const unregisteredStop: GroupedFocusStop = {...EXPENSE_STOP, keyForList: 'txn-unregistered', indexInGroup: 1};
         renderList([GROUP_0_STOP, EXPENSE_STOP, unregisteredStop, GROUP_1_STOP], {onActivateNestedStop});
         pressKey('ArrowDown');
         pressKey('ArrowDown');

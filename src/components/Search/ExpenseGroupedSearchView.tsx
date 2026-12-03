@@ -19,6 +19,7 @@ import type {NativeSyntheticEvent} from 'react-native';
 
 import React, {useState} from 'react';
 
+import type {SearchListFocusStop} from './SearchList/BaseSearchList/types';
 import type {SearchListItem, TransactionGroupListItemType} from './SearchList/ListItem/types';
 import type {CommonSearchViewProps, TransactionViewExtras} from './searchViewProps';
 import type {SelectedTransactions} from './types';
@@ -29,7 +30,7 @@ import useSearchListViewState from './hooks/useSearchListViewState';
 import AnimatedExitRow from './primitives/AnimatedExitRow';
 import SelectionTopBar from './primitives/SelectionTopBar';
 import BaseSearchList from './SearchList/BaseSearchList';
-import buildGroupedFocusStops from './SearchList/groupedFocusStops';
+import {buildGroupedFocusStops, getFocusableExpenses, isGroupedFocusStop, resolveGroupedFocusStopIndex} from './SearchList/groupedFocusStops';
 import getGroupRowActivation from './SearchList/ListItem/getGroupRowActivation';
 import GroupChildrenContainer from './SearchList/ListItem/GroupChildrenContainer';
 import GroupHeader from './SearchList/ListItem/GroupHeader';
@@ -46,6 +47,32 @@ const keyExtractor = (item: SearchListItem, index: number) => item.keyForList ??
 const isRowDeleted = (item: SearchListItem) => item.pendingAction === CONST.RED_BRICK_ROAD_PENDING_ACTION.DELETE;
 
 const isRowSelected = (key: string | undefined, selectedTransactions: SelectedTransactions) => !!(key && selectedTransactions[key]?.isSelected);
+
+/** A "Show more" pressed with Enter, waiting for the page it loads */
+type PendingShowMore = {
+    groupKey: string;
+
+    /** The position in the group of the first expense the page will add */
+    indexInGroup: number;
+};
+
+/**
+ * Whether the page a pending "Show more" asked for has arrived, or never will (offline, group closed, or nothing left
+ * to load)
+ */
+function isPendingShowMoreSettled(pendingShowMore: PendingShowMore, data: SearchListItem[], expandedGroups: ReadonlySet<string>, isOffline: boolean) {
+    if (isOffline || !expandedGroups.has(pendingShowMore.groupKey)) {
+        return true;
+    }
+    const group = data.find((item) => item.keyForList === pendingShowMore.groupKey);
+    if (!group || !isTransactionGroupListItemType(group)) {
+        return true;
+    }
+    if (group.isLoadingTransactions) {
+        return false;
+    }
+    return getFocusableExpenses(group, isOffline).length > pendingShowMore.indexInGroup || !group.hasMoreTransactions;
+}
 
 /**
  * The grouped-expense Search list (expense search with a valid group-by).
@@ -142,6 +169,17 @@ function ExpenseGroupedSearchView({
     // Only the split layout renders children as their own rows.
     useOpenGroupsForShiftRange(shouldSplit ? expandedGroups : NO_OPEN_GROUPS);
 
+    const [pendingShowMore, setPendingShowMore] = useState<PendingShowMore>();
+    if (pendingShowMore && isPendingShowMoreSettled(pendingShowMore, data, expandedGroups, isOffline)) {
+        setPendingShowMore(undefined);
+    }
+    const waitForShowMorePage = (stop: SearchListFocusStop) => {
+        if (!isGroupedFocusStop(stop) || stop.kind !== 'showMore' || !stop.groupKey) {
+            return;
+        }
+        setPendingShowMore({groupKey: stop.groupKey, indexInGroup: stop.indexInGroup ?? 0});
+    };
+
     const [visibleColumns] = useOnyx(ONYXKEYS.FORMS.SEARCH_ADVANCED_FILTERS_FORM, {selector: columnsSelector});
 
     const {
@@ -193,7 +231,7 @@ function ExpenseGroupedSearchView({
     // Built after the hooks and the selection counts, so React Compiler keeps it until the rows change. It doesn't keep a
     // value built before a hook call, and would rebuild one built with the counts on every selection change.
     const {splitData: listData, stickyHeaderIndices} = shouldSplit ? splitGroupsIntoPairs(data) : {splitData: data, stickyHeaderIndices: undefined};
-    const focusStops = buildGroupedFocusStops({listData});
+    const focusStops = buildGroupedFocusStops({listData, expandedGroups, isOffline, pendingShowMoreGroupKey: pendingShowMore?.groupKey});
 
     // Visibility is computed over the rendered (possibly split) list.
     const isItemVisible = (item: SearchListItem) => !isRowDeleted(item) || isOffline;
@@ -355,6 +393,8 @@ function ExpenseGroupedSearchView({
                 columns={columns}
                 flattenedItemsLength={listData.length}
                 focusStops={focusStops}
+                resolveFocusStopIndex={resolveGroupedFocusStopIndex}
+                onActivateNestedStop={waitForShowMorePage}
                 onEndReached={onEndReached}
                 onEndReachedThreshold={0.75}
                 ListFooterComponent={ListFooterComponent}
