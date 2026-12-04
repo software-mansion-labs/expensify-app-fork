@@ -155,6 +155,9 @@ type Response<TKey extends OnyxKey> = {
     /** PIN for an activated UK/EU Expensify Card */
     pin?: string;
 
+    /** Whether an MFA command answered a re-sent request with the result of its first copy, without that copy's data */
+    isReplayedResponse?: boolean;
+
     /** Primary Account Number (full card number) returned from SetPersonalDetailsAndRevealExpensifyCard */
     pan?: string;
 

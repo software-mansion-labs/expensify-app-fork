@@ -109,6 +109,14 @@ function parseMFAResponse(response: {jsonCode?: string | number; message?: strin
     return parseHttpResponse(response.jsonCode, responseMap, response.message);
 }
 
+/**
+ * The server answers a re-sent request with the first copy's result, but without its data. An action that exists to
+ * show that data has nothing to show then, so it fails and the user starts it again.
+ */
+function createReplayedWithoutDataResponse(responseMap: Parameters<typeof parseHttpResponse>[1]): ReturnType<typeof parseHttpResponse> {
+    return parseHttpResponse(undefined, responseMap, undefined);
+}
+
 type RegistrationChallengeResponse = {
     httpStatusCode: number;
     reason: MultifactorAuthenticationReason | undefined;
@@ -287,6 +295,10 @@ async function revealPINForCard({cardID, signedChallenge, authenticationMethod}:
     try {
         const response = await makeRequestWithSideEffects(SIDE_EFFECT_REQUEST_COMMANDS.REVEAL_CARD_PIN, {cardID, signedChallenge: JSON.stringify(signedChallenge), authenticationMethod}, {});
 
+        if (response?.isReplayedResponse) {
+            return createReplayedWithoutDataResponse(CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REVEAL_CARD_PIN);
+        }
+
         const {pin} = response ?? {};
         const parsed = parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REVEAL_CARD_PIN);
 
@@ -347,6 +359,10 @@ async function setPersonalDetailsAndRevealExpensifyCardWithSCA(params: Multifact
                 ],
             },
         );
+
+        if (response?.isReplayedResponse) {
+            return createReplayedWithoutDataResponse(CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.SET_PERSONAL_DETAILS_AND_REVEAL_EXPENSIFY_CARD);
+        }
 
         const {pan, expiration, cvv} = response ?? {};
         const parsed = parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.SET_PERSONAL_DETAILS_AND_REVEAL_EXPENSIFY_CARD);

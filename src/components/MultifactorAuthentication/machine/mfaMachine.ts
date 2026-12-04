@@ -153,10 +153,6 @@ function hasResendLeft({context}: {context: MfaContext}) {
     return context.resendAttempts < CONST.MULTIFACTOR_AUTHENTICATION.MAX_RESENDS;
 }
 
-function isIdempotentScenario({context}: {context: MfaContext}) {
-    return !!context.scenario && 'idempotent' in context.scenario && !!context.scenario.idempotent;
-}
-
 function getResendActions(reason: ResendReason) {
     return [
         {type: 'countResend', params: {reason}},
@@ -193,7 +189,6 @@ const DEFAULT_CONTEXT: MfaContext = {
     recoveredFrom: undefined,
     challengeRetries: 0,
     resendAttempts: 0,
-    hasRetriedUnconfirmed: false,
     resendReasons: [],
     pendingResendReason: undefined,
     userRetries: 0,
@@ -247,8 +242,9 @@ const MFAMachine = setup({
         closesUnconfirmed: or([stateIn(DECISION_UNCONFIRMED_TARGET), stateIn(RESEND_PENDING_TARGET), and([stateIn(OFFLINE_TARGET), stateIn(AWAITING_RESULT_TARGET)])]),
         isUnconfirmed: ({context}) => context.error?.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNCONFIRMED,
         isInFlightCancelUnconfirmed,
-        // Running the action again is only safe when doing it twice does no harm, and not after the user asked to cancel it.
-        canRetryUnconfirmed: ({context}) => isIdempotentScenario({context}) && !context.isCancelConfirmed,
+        // Trying again re-sends the same signed request, which is safe for every scenario (see `canResend`). It isn't
+        // offered after the user asked to cancel the action.
+        canRetryUnconfirmed: ({context}) => !context.isCancelConfirmed,
         // A successful scenario action decides on its own; anything else waits for both results.
         canResolveInFlightCancel: ({context: {scenarioActionResult, cancelError}}) => !!scenarioActionResult?.success || (scenarioActionResult !== undefined && cancelError !== undefined),
         // A failure that a fresh key registration can fix restarts registration until the flow runs out of attempts.
@@ -259,23 +255,16 @@ const MFAMachine = setup({
             !result.success &&
             result.error.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE &&
             context.challengeRetries < CONST.MULTIFACTOR_AUTHENTICATION.MAX_CHALLENGE_RETRIES,
-        // The server accepts a signed challenge once, so re-sending the same request either runs the action (the first copy
-        // never arrived) or is refused with AUTHENTICATION_REQUIRED. See `REQUEST_TIMEOUT_MS` for the one exception.
+        // The server runs a signed request once and answers any later copy with the first one's result, so re-sending
+        // the same request never runs the action twice.
         canResend: ({context}, {result}: {result: MFAResult}) =>
             !result.success && result.error.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE && hasResendLeft({context}),
         actionWaitsOnUser: ({context}) => !!context.scenario && 'actionWaitsOnUser' in context.scenario,
-        // A request that hangs may still be running on the server (see `REQUEST_TIMEOUT_MS`), so only an action that is
-        // safe to run twice is re-sent after the timeout.
-        canResendAfterTimeout: ({context}) => hasResendLeft({context}) && isIdempotentScenario({context}),
-        // A retry that failed before its request went out says nothing new about the first one, whose result is still unknown.
-        canReturnToUnconfirmed: ({context}, {result}: {result: MFAResult}) => !result.success && context.hasRetriedUnconfirmed,
-        hasRetriedUnconfirmed: ({context}) => context.hasRetriedUnconfirmed,
-        // The re-sent request was lost too, or the server refused its challenge as used or expired. Either way the first
-        // copy's result is unknown.
-        isUnconfirmedResult: ({context}, {result}: {result: MFAResult}) =>
-            !result.success &&
-            (result.error.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE ||
-                (result.error.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.CLIENT_ERRORS.AUTHENTICATION_REQUIRED && context.resendAttempts > 0)),
+        // A hung request may still be running on the server, which answers the copy with the first one's result.
+        canResendAfterTimeout: hasResendLeft,
+        // The re-sent request was lost too, so the first copy's result is still unknown. A challenge the server refuses
+        // was never consumed, which makes that a plain failure.
+        isUnconfirmedResult: (_, {result}: {result: MFAResult}) => !result.success && result.error.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE,
     },
     actions: {
         // Seeds the flow's context from the INIT event. A named action's event is typed as the full
@@ -364,9 +353,9 @@ const MFAMachine = setup({
         addResendBreadcrumb: ({context}, {reason}: {reason: ResendReason}) => {
             addMFABreadcrumb('Scenario action answer lost, re-sending it', {scenario: context.scenarioName, reason}, 'warning');
         },
-        startUserRetry: assign({signedChallenge: undefined, hasRetriedUnconfirmed: true, userRetries: ({context}) => context.userRetries + 1}),
+        startUserRetry: assign({userRetries: ({context}) => context.userRetries + 1}),
         addUserRetryBreadcrumb: ({context}) => {
-            addMFABreadcrumb('Trying the scenario action again with a fresh challenge', {scenario: context.scenarioName, userRetries: context.userRetries});
+            addMFABreadcrumb('Re-sending the scenario action at the user request', {scenario: context.scenarioName, userRetries: context.userRetries});
         },
         addUnconfirmedBreadcrumb: ({context}) => {
             addMFABreadcrumb('Scenario action result unconfirmed', {scenario: context.scenarioName, isCancelConfirmed: context.isCancelConfirmed}, 'warning');
@@ -711,8 +700,6 @@ const MFAMachine = setup({
                                                         target: MFA_STATE.AWAITING_CHALLENGE_RETRY,
                                                         actions: ['countChallengeRetry', 'addChallengeRetryBreadcrumb'],
                                                     },
-                                                    // Recovery above still wins, and a failure on its way ends on the failure screen.
-                                                    {guard: {type: 'canReturnToUnconfirmed', params: ({event}) => ({result: event.output})}, target: MFA_STATE.DECISION_UNCONFIRMED},
                                                     {
                                                         guard: ({event}) => !event.output.success,
                                                         target: OUTCOME_TARGET,
@@ -732,13 +719,10 @@ const MFAMachine = setup({
                                                         ),
                                                     },
                                                 ],
-                                                onError: [
-                                                    {guard: 'hasRetriedUnconfirmed', target: MFA_STATE.DECISION_UNCONFIRMED},
-                                                    {
-                                                        target: OUTCOME_TARGET,
-                                                        actions: assign({error: ({event}) => createUnhandledExceptionMFAError('Authorization', event.error)}),
-                                                    },
-                                                ],
+                                                onError: {
+                                                    target: OUTCOME_TARGET,
+                                                    actions: assign({error: ({event}) => createUnhandledExceptionMFAError('Authorization', event.error)}),
+                                                },
                                             },
                                         },
                                         [MFA_STATE.EXECUTING_SCENARIO_ACTION]: {
@@ -854,15 +838,15 @@ const MFAMachine = setup({
                                             tags: ['waitingForNetwork'],
                                             always: {guard: not(stateIn(OFFLINE_TARGET)), target: MFA_STATE.EXECUTING_SCENARIO_ACTION, actions: 'reportResendSent'},
                                         },
-                                        // The app can't tell whether the scenario action went through. Trying again signs a fresh
-                                        // challenge, so it needs the user's tap. Back and Close leave without sending anything.
+                                        // The app can't tell whether the scenario action went through. Trying again re-sends the same
+                                        // signed request, so there is no new prompt. Back and Close leave without sending anything.
                                         [MFA_STATE.DECISION_UNCONFIRMED]: {
                                             id: MFA_STATE.DECISION_UNCONFIRMED,
                                             entry: 'addUnconfirmedBreadcrumb',
                                             on: {
-                                                RETRY_WITH_NEW_CHALLENGE: {
+                                                RETRY_UNCONFIRMED: {
                                                     guard: 'canRetryUnconfirmed',
-                                                    target: MFA_STATE.WAITING_TO_SIGN,
+                                                    target: MFA_STATE.RESEND_PENDING,
                                                     actions: ['startUserRetry', 'addUserRetryBreadcrumb'],
                                                 },
                                             },
