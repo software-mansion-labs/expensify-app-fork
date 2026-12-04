@@ -2,6 +2,7 @@ import {act, fireEvent, screen} from '@testing-library/react-native';
 
 import type {MfaActorDoneEvent, MfaInternalEvent, MfaMachineEvent} from '@components/MultifactorAuthentication/machine/machineEvents';
 import mfaMachine from '@components/MultifactorAuthentication/machine/mfaMachine';
+import snapshotToState from '@components/MultifactorAuthentication/machine/snapshotToState';
 import {mfaNavigationRef} from '@components/MultifactorAuthentication/mfaNavigation';
 
 import {setForceOffline} from '@libs/NetworkState';
@@ -101,6 +102,7 @@ const STEPS_WAITING_FOR_NETWORK = [
     {[MFA_STATE.PROMPT]: {[MFA_STATE.CREATING_CREDENTIAL]: MFA_STATE.READY_TO_REGISTER}},
     {[MFA_STATE.PROMPT]: {[MFA_STATE.AUTHORIZING]: MFA_STATE.AWAITING_CHALLENGE_RETRY}},
     {[MFA_STATE.PROMPT]: {[MFA_STATE.AUTHORIZING]: MFA_STATE.WAITING_TO_SIGN}},
+    {[MFA_STATE.PROMPT]: {[MFA_STATE.AUTHORIZING]: MFA_STATE.RESEND_PENDING}},
 ];
 
 function isOffline(state: MfaSnapshot) {
@@ -110,6 +112,11 @@ function isOffline(state: MfaSnapshot) {
 /** A step holding its request offline swaps the validate-code or prompt screen's content for the offline blocking view. */
 function isWaitingForNetwork(state: MfaSnapshot) {
     return isOffline(state) && STEPS_WAITING_FOR_NETWORK.some((step) => state.matches({[MFA_STATE.OPEN]: {[MFA_STATE.FLOW]: step}}));
+}
+
+/** The app can't tell whether the scenario action went through, so the unconfirmed screen replaces the prompt content. */
+function isDecisionUnconfirmed(state: MfaSnapshot) {
+    return state.matches({[MFA_STATE.OPEN]: {[MFA_STATE.FLOW]: {[MFA_STATE.PROMPT]: {[MFA_STATE.AUTHORIZING]: MFA_STATE.DECISION_UNCONFIRMED}}}});
 }
 
 function getInitEvent(step: MfaExecutorStep<'INIT'>) {
@@ -203,8 +210,13 @@ function createMfaEventExecutors(executeScenario: ExecuteScenario) {
             fireEvent.changeText(screen.getByTestId(TEST_ID.VALIDATE_CODE_INPUT), '1');
             await waitForBatchedUpdatesWithAct();
         },
+        // The unconfirmed screen closes through its own button, which sends the same event as back.
         REQUEST_CANCEL: async () => {
-            fireEvent.press(screen.getByTestId(TEST_ID.MODAL_BACKDROP));
+            fireEvent.press(screen.queryByTestId(TEST_ID.UNCONFIRMED_CLOSE_BUTTON) ?? screen.getByTestId(TEST_ID.MODAL_BACKDROP));
+            await waitForBatchedUpdatesWithAct();
+        },
+        RETRY_WITH_NEW_CHALLENGE: async () => {
+            fireEvent.press(screen.getByTestId(TEST_ID.UNCONFIRMED_RETRY_BUTTON));
             await waitForBatchedUpdatesWithAct();
         },
         DISMISS_CANCEL: async () => {
@@ -346,9 +358,12 @@ const testConfig = {
             expect(mfaNavigationRef.getCurrentRoute()?.name).toBe(SCREENS.MULTIFACTOR_AUTHENTICATION.PROMPT);
             // The prompt stays mounted while authorizing, same as credential creation, and shows the loader instead of the confirm action.
             expect(screen.queryByTestId(TEST_ID.PROMPT_CONFIRM_BUTTON)).not.toBeOnTheScreen();
-            if (isWaitingForNetwork(state)) {
+            // The unconfirmed screen replaces the prompt content, and its own leaf asserts it.
+            if (isWaitingForNetwork(state) || isDecisionUnconfirmed(state)) {
                 return;
             }
+            // `resendTransition.test.ts` covers when the flag is set, so this only checks that the text follows it.
+            expect(screen.queryAllByText(translateLocal('multifactorAuthentication.unconfirmed.retrying'))).toHaveLength(snapshotToState(state).isResending ? 1 : 0);
             // The prompt copy bridges into authorization along the three arrival routes - see the
             // override logic in `PromptPage`.
             if (!state.context.softPromptApproved) {
@@ -358,6 +373,14 @@ const testConfig = {
             } else {
                 expect(screen.getByText(translateLocal('multifactorAuthentication.verifyYourself.biometrics'))).toBeOnTheScreen();
             }
+        },
+        // The test scenario is idempotent, so the screen offers trying again next to Close.
+        [`${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.PROMPT}.${MFA_STATE.AUTHORIZING}.${MFA_STATE.DECISION_UNCONFIRMED}`]: () => {
+            expect(screen.getByTestId(TEST_ID.UNCONFIRMED_SCREEN)).toBeOnTheScreen();
+            expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.title'))).toBeOnTheScreen();
+            expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.retrySubtitle'))).toBeOnTheScreen();
+            expect(screen.getByTestId(TEST_ID.UNCONFIRMED_RETRY_BUTTON)).toBeOnTheScreen();
+            expect(screen.getByTestId(TEST_ID.UNCONFIRMED_CLOSE_BUTTON)).toBeOnTheScreen();
         },
         // The screen the user cancelled from stays mounted while the scenario's cancel logic runs, busy so it can't be used meanwhile.
         [`${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.CANCELLING}`]: (state: MfaSnapshot) => {
