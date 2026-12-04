@@ -458,20 +458,13 @@ const DRIVING_JOURNEYS: DrivingJourney[] = [
         endState: `${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.OUTCOME}.${MFA_STATE.SUCCESS}`,
     },
     {
-        description: 'the unconfirmed journey tries again with a fresh challenge after the re-sent answer is lost too',
-        events: [...RETURNING_USER_START_EVENTS, AUTHORIZE_SUCCESS_EVENT, LOST_SCENARIO_ACTION_EVENT, LOST_SCENARIO_ACTION_EVENT, {type: 'RETRY_WITH_NEW_CHALLENGE'}],
-        endState: `${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.PROMPT}.${MFA_STATE.AUTHORIZING}.${MFA_STATE.SIGNING_CHALLENGE}`,
+        description: 'the unconfirmed journey re-sends the same request when the user tries again',
+        events: [...RETURNING_USER_START_EVENTS, AUTHORIZE_SUCCESS_EVENT, LOST_SCENARIO_ACTION_EVENT, LOST_SCENARIO_ACTION_EVENT, {type: 'RETRY_UNCONFIRMED'}],
+        endState: `${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.PROMPT}.${MFA_STATE.AUTHORIZING}.${MFA_STATE.EXECUTING_SCENARIO_ACTION}.${MFA_STATE.AWAITING_RESULT}`,
     },
     {
-        description: 'the unconfirmed journey comes back to the screen when the retry fails before its request goes out',
-        events: [
-            ...RETURNING_USER_START_EVENTS,
-            AUTHORIZE_SUCCESS_EVENT,
-            LOST_SCENARIO_ACTION_EVENT,
-            LOST_SCENARIO_ACTION_EVENT,
-            {type: 'RETRY_WITH_NEW_CHALLENGE'},
-            createActorDoneEvent('authorize', {success: false, error: MFA_TEST_AUTHORIZATION_ORDINARY_ERROR}),
-        ],
+        description: 'the unconfirmed journey comes back to the screen when the retried answer is lost too',
+        events: [...RETURNING_USER_START_EVENTS, AUTHORIZE_SUCCESS_EVENT, LOST_SCENARIO_ACTION_EVENT, LOST_SCENARIO_ACTION_EVENT, {type: 'RETRY_UNCONFIRMED'}, LOST_SCENARIO_ACTION_EVENT],
         endState: `${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.PROMPT}.${MFA_STATE.AUTHORIZING}.${MFA_STATE.DECISION_UNCONFIRMED}`,
     },
     {
@@ -538,7 +531,7 @@ const MFA_GRAPH_EVENT_FIXTURES = {
     CONFIRM_CANCEL: [{type: 'CONFIRM_CANCEL'}],
     NETWORK_OFFLINE: [{type: 'NETWORK_OFFLINE'}],
     NETWORK_ONLINE: [{type: 'NETWORK_ONLINE'}],
-    RETRY_WITH_NEW_CHALLENGE: [{type: 'RETRY_WITH_NEW_CHALLENGE'}],
+    RETRY_UNCONFIRMED: [{type: 'RETRY_UNCONFIRMED'}],
 } satisfies MfaEventFixtures;
 
 /**

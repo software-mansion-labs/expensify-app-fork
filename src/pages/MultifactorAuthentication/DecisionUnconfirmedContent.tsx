@@ -17,14 +17,14 @@ import React from 'react';
 import {View} from 'react-native';
 
 /**
- * Shown when the scenario action's answer was lost and re-sending it didn't settle it. An idempotent scenario offers
- * "Try again" with a fresh challenge; any other only asks the user to check before trying again. Closing sends nothing.
+ * Shown when the scenario action's answer was lost and re-sending it didn't settle it. "Try again" re-sends the same
+ * request, unless the user asked to cancel the action, who is only asked to check. Closing sends nothing.
  */
 function DecisionUnconfirmedContent() {
     const {translate} = useLocalize();
     const styles = useThemeStyles();
     const {asset: icon} = useMemoizedLazyAsset(() => loadIllustration('MagnifyingGlassSpyMouthClosed'));
-    const {requestCancel, retryWithNewChallenge, state} = useMultifactorAuthenticationInternal();
+    const {requestCancel, retryUnconfirmed, state} = useMultifactorAuthenticationInternal();
     const {scenario, canRetryUnconfirmed} = state;
 
     const copy: MultifactorAuthenticationScenarioConfig['unconfirmedCopy'] = scenario && 'unconfirmedCopy' in scenario ? scenario.unconfirmedCopy : undefined;
@@ -54,7 +54,7 @@ function DecisionUnconfirmedContent() {
                     <Button
                         variant={CONST.BUTTON_VARIANT.SUCCESS}
                         size={CONST.BUTTON_SIZE.LARGE}
-                        onPress={retryWithNewChallenge}
+                        onPress={retryUnconfirmed}
                         testID={CONST.MULTIFACTOR_AUTHENTICATION.TEST_ID.UNCONFIRMED_RETRY_BUTTON}
                         sentryLabel={CONST.SENTRY_LABEL.MULTIFACTOR_AUTHENTICATION.UNCONFIRMED_TRY_AGAIN}
                     >

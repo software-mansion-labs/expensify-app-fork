@@ -44,7 +44,7 @@ type MfaState = MfaContext & {
     /** Whether the app can't tell whether the scenario action went through, so the screen asks the user to check or try again. */
     isDecisionUnconfirmed: boolean;
 
-    /** Whether the unconfirmed screen offers trying again with a fresh challenge (idempotent scenarios only). */
+    /** Whether the unconfirmed screen offers re-sending the request, which it does unless the user asked to cancel. */
     canRetryUnconfirmed: boolean;
 };
 
@@ -81,7 +81,7 @@ function snapshotToState(snapshot: MfaSnapshot): MfaState {
             }),
         isDecisionUnconfirmed,
         // Only the unconfirmed screen reads it, so the transition is resolved only there.
-        canRetryUnconfirmed: isDecisionUnconfirmed && snapshot.can({type: 'RETRY_WITH_NEW_CHALLENGE'}),
+        canRetryUnconfirmed: isDecisionUnconfirmed && snapshot.can({type: 'RETRY_UNCONFIRMED'}),
         isCancelConfirmVisible: snapshot.matches({[MFA_STATE.OPEN]: {[MFA_STATE.CANCEL_CONFIRM]: MFA_STATE.CANCEL_CONFIRM_VISIBLE}}),
         showsInvalidCodeError: snapshot.matches({
             [MFA_STATE.OPEN]: {

@@ -13,7 +13,6 @@ import type {
     MfaContext,
 } from '@components/MultifactorAuthentication/machine/types';
 
-import type {SignedChallenge} from '@libs/MultifactorAuthentication/shared/challengeTypes';
 import {createLocalMFAError, createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
 
 import CONST from '@src/CONST';
@@ -23,7 +22,6 @@ import type {StateValue} from 'xstate';
 import {createFlowContext, openAt} from 'tests/utils/mfa/flowActors';
 import {
     MFA_TEST_AUTH_METHOD,
-    MFA_TEST_AUTHORIZATION_ORDINARY_ERROR,
     MFA_TEST_CANCEL_ERROR,
     MFA_TEST_FINALIZE_OUTCOME_SHOW_SCREEN,
     MFA_TEST_LOST_ANSWER_ERROR,
@@ -57,19 +55,11 @@ const AUTHENTICATION_REQUIRED: ExecuteScenarioActionOutput = {
 
 type Resolve<T> = (value: T) => void;
 
-/** The first prompt signs the shared fixture and every later one a distinct signature, so a fresh challenge is visible in the request. */
-function getSignedChallengeForRun(run: number): SignedChallenge {
-    return run === 1 ? MFA_TEST_SIGNED_CHALLENGE : {...MFA_TEST_SIGNED_CHALLENGE, response: {...MFA_TEST_SIGNED_CHALLENGE.response, signature: `signature-${run}`}};
-}
-
 /**
  * Runs the flow live from the soft prompt into the scenario action, so each scenario action request (the first one,
  * a re-send, a retry) is a real invocation the test settles in order. A restored snapshot wouldn't invoke it.
  */
-async function startScenarioAction(
-    contextOverrides: Partial<MfaContext> = {},
-    {shouldFinalizeOutcomeThrow = false, failAuthorize}: {shouldFinalizeOutcomeThrow?: boolean; failAuthorize?: (run: number) => Promise<AuthorizeOutput> | undefined} = {},
-) {
+async function startScenarioAction(contextOverrides: Partial<MfaContext> = {}, {shouldFinalizeOutcomeThrow = false}: {shouldFinalizeOutcomeThrow?: boolean} = {}) {
     const scenarioActionCalls: Array<{input: ExecuteScenarioActionInput; resolve: Resolve<ExecuteScenarioActionOutput>}> = [];
     const cancelCalls: Array<Resolve<CancelScenarioOutput>> = [];
     const finalizeInputs: FinalizeOutcomeInput[] = [];
@@ -78,9 +68,7 @@ async function startScenarioAction(
         actors: {
             authorize: fromPromise<AuthorizeOutput, AuthorizeInput>(() => {
                 authorizeRuns += 1;
-                return (
-                    failAuthorize?.(authorizeRuns) ?? Promise.resolve({success: true, signedChallenge: getSignedChallengeForRun(authorizeRuns), authenticationMethod: MFA_TEST_AUTH_METHOD})
-                );
+                return Promise.resolve({success: true, signedChallenge: MFA_TEST_SIGNED_CHALLENGE, authenticationMethod: MFA_TEST_AUTH_METHOD});
             }),
             executeScenarioAction: fromPromise<ExecuteScenarioActionOutput, ExecuteScenarioActionInput>(
                 ({input}) =>
@@ -155,24 +143,37 @@ describe('MFA resend of a scenario action whose answer was lost', () => {
         actor.stop();
     });
 
-    it.each([
-        {description: 'its answer is lost too', output: LOST},
-        {description: 'the server refused the challenge as used or expired', output: AUTHENTICATION_REQUIRED},
-    ])("can't confirm the result when the re-sent request fails because $description", async ({output}) => {
+    it("can't confirm the result when the re-sent request's answer is lost too", async () => {
         // Given a lost answer was re-sent
         const {actor, settleScenarioAction, isAt} = await startScenarioAction();
         await settleScenarioAction(LOST);
 
-        // When the re-sent request fails this way
-        await settleScenarioAction(output);
+        // When the re-sent answer is lost too
+        await settleScenarioAction(LOST);
 
-        // Then the app says it can't confirm the result, and the idempotent test scenario offers trying again
+        // Then the app says it can't confirm the result and offers trying again
         expect(isAt(DECISION_UNCONFIRMED)).toBe(true);
         const state = snapshotToState(actor.getSnapshot());
         expect(state.isDecisionUnconfirmed).toBe(true);
         expect(state.canRetryUnconfirmed).toBe(true);
         expect(state.isResending).toBe(false);
         expect(state.error).toBeUndefined();
+
+        actor.stop();
+    });
+
+    it('fails when the server refuses the re-sent challenge, since the first copy then never ran', async () => {
+        // Given a lost answer was re-sent
+        const {actor, scenarioActionCalls, settleScenarioAction, isAt} = await startScenarioAction();
+        await settleScenarioAction(LOST);
+
+        // When the server doesn't know the challenge, which it would if the first copy had consumed it
+        await settleScenarioAction(AUTHENTICATION_REQUIRED);
+
+        // Then the flow fails like any other refused request
+        expect(isAt({[MFA_STATE.OUTCOME]: MFA_STATE.FAILURE})).toBe(true);
+        expect(scenarioActionCalls).toHaveLength(2);
+        expect(actor.getSnapshot().context.error?.reason).toBe(REASON.CLIENT_ERRORS.AUTHENTICATION_REQUIRED);
 
         actor.stop();
     });
@@ -307,23 +308,21 @@ describe('MFA resend of a scenario action whose answer was lost', () => {
     });
 
     it('reports every automatic and user retry with the outcome', async () => {
-        // Given a lost answer, a lost re-send and a user retry whose request hangs once
-        const {actor, clock, finalizeInputs, settleScenarioAction} = await startScenarioAction();
+        // Given a lost answer, a lost re-send and a user retry
+        const {actor, finalizeInputs, settleScenarioAction} = await startScenarioAction();
         await settleScenarioAction(LOST);
         await settleScenarioAction(LOST);
-        actor.send({type: 'RETRY_WITH_NEW_CHALLENGE'});
-        await waitForBatchedUpdates();
-        clock.increment(REQUEST_TIMEOUT_MS);
+        actor.send({type: 'RETRY_UNCONFIRMED'});
         await waitForBatchedUpdates();
 
-        // When the last re-send succeeds
+        // When the user's re-send succeeds
         await settleScenarioAction(SUCCEEDED);
 
-        // Then the outcome carries each re-send with its reason and the user's retry
+        // Then the outcome carries the automatic re-send with its reason and the user's retry
         expect(finalizeInputs.at(0)).toEqual(
             expect.objectContaining({
                 challengeRetries: 0,
-                resendReasons: [RESEND_REASON.NO_RESPONSE, RESEND_REASON.TIMEOUT],
+                resendReasons: [RESEND_REASON.NO_RESPONSE],
                 userRetries: 1,
             }),
         );
@@ -418,94 +417,62 @@ describe('MFA resend of a scenario action whose answer was lost', () => {
     });
 
     describe('trying again', () => {
-        it('signs a fresh challenge and runs the action again, with its own re-send', async () => {
+        it('re-sends the same signed request without a new prompt', async () => {
             // Given the app couldn't confirm the result
             const {actor, scenarioActionCalls, settleScenarioAction, isAt, getAuthorizeRuns} = await startScenarioAction();
             await settleScenarioAction(LOST);
             await settleScenarioAction(LOST);
 
             // When the user tries again
-            actor.send({type: 'RETRY_WITH_NEW_CHALLENGE'});
+            actor.send({type: 'RETRY_UNCONFIRMED'});
             await waitForBatchedUpdates();
 
-            // Then a fresh challenge is signed and the action goes out again with it
-            expect(getAuthorizeRuns()).toBe(2);
+            // Then the same signed request goes out again, with no new prompt
+            expect(getAuthorizeRuns()).toBe(1);
             expect(isAt(AWAITING_RESULT)).toBe(true);
             expect(scenarioActionCalls).toHaveLength(3);
-            expect(scenarioActionCalls.at(2)?.input.signedChallenge).toEqual(getSignedChallengeForRun(2));
-            expect(actor.getSnapshot().context.resendAttempts).toBe(0);
-            expect(snapshotToState(actor.getSnapshot()).isResending).toBe(false);
+            expect(scenarioActionCalls.at(2)?.input.signedChallenge).toBe(MFA_TEST_SIGNED_CHALLENGE);
+            expect(snapshotToState(actor.getSnapshot()).isResending).toBe(true);
 
             // When this answer is lost as well
             await settleScenarioAction(LOST);
 
-            // Then it is re-sent once with the fresh challenge, like the first request
-            expect(scenarioActionCalls).toHaveLength(4);
-            expect(scenarioActionCalls.at(3)?.input.signedChallenge).toEqual(getSignedChallengeForRun(2));
-
-            // When the re-sent answer is lost too
-            await settleScenarioAction(LOST);
-
-            // Then the app again can't confirm the result, and the counter allowed only that one re-send
+            // Then the app is back to not knowing, without re-sending on its own, and offers trying again
             expect(isAt(DECISION_UNCONFIRMED)).toBe(true);
-            expect(scenarioActionCalls).toHaveLength(4);
-            expect(actor.getSnapshot().context.resendAttempts).toBe(1);
-
-            actor.stop();
-        });
-
-        it.each([
-            {description: 'the user dismisses the new prompt', failAuthorize: () => Promise.resolve({success: false, error: MFA_TEST_AUTHORIZATION_ORDINARY_ERROR} as const)},
-            {description: 'the fresh challenge is lost twice', failAuthorize: () => Promise.resolve(LOST)},
-            {description: 'signing throws', failAuthorize: () => Promise.reject(new Error('Authorize exploded'))},
-        ])("goes back to the screen when $description, since the first request's result is still unknown", async ({failAuthorize}) => {
-            // Given the app couldn't confirm the result, and signing will fail from the second prompt on
-            const {actor, clock, scenarioActionCalls, cancelCalls, finalizeInputs, settleScenarioAction, isAt} = await startScenarioAction(
-                {},
-                {failAuthorize: (run) => (run > 1 ? failAuthorize() : undefined)},
-            );
-            await settleScenarioAction(LOST);
-            await settleScenarioAction(LOST);
-
-            // When the user tries again and the retry fails before its request goes out
-            actor.send({type: 'RETRY_WITH_NEW_CHALLENGE'});
-            await waitForBatchedUpdates();
-            clock.increment(CONST.MULTIFACTOR_AUTHENTICATION.RETRY_DELAY_MS);
-            await waitForBatchedUpdates();
-
-            // Then the app still says it can't confirm the result instead of calling the flow failed, and offers trying again
-            expect(isAt(DECISION_UNCONFIRMED)).toBe(true);
-            expect(scenarioActionCalls).toHaveLength(2);
-            expect(finalizeInputs).toHaveLength(0);
+            expect(scenarioActionCalls).toHaveLength(3);
             expect(snapshotToState(actor.getSnapshot()).canRetryUnconfirmed).toBe(true);
 
-            // When the user closes the screen
-            actor.send({type: 'REQUEST_CANCEL'});
+            // When the user tries again and the server answers with the first copy's result
+            actor.send({type: 'RETRY_UNCONFIRMED'});
             await waitForBatchedUpdates();
+            await settleScenarioAction(SUCCEEDED);
 
-            // Then the flow ends as unconfirmed without the scenario's cancel, the same as before the retry
-            expect(finalizeInputs.at(0)?.error?.reason).toBe(REASON.LOCAL_ERRORS.UNCONFIRMED);
-            expect(cancelCalls).toHaveLength(0);
+            // Then the flow succeeds
+            expect(isAt({[MFA_STATE.OUTCOME]: MFA_STATE.SUCCESS})).toBe(true);
+            expect(getAuthorizeRuns()).toBe(1);
 
             actor.stop();
         });
 
-        it('is not offered for a scenario whose action is not idempotent', async () => {
+        it('is offered for the card order too, since the server runs a signed request once', async () => {
             // Given the card order couldn't be confirmed
-            const {actor, finalizeInputs, settleScenarioAction, isAt, getAuthorizeRuns} = await startScenarioAction(getSetPINOrderCardContext());
+            const {actor, scenarioActionCalls, finalizeInputs, settleScenarioAction, isAt, getAuthorizeRuns} = await startScenarioAction(getSetPINOrderCardContext());
             await settleScenarioAction(LOST);
             await settleScenarioAction(LOST);
-            expect(snapshotToState(actor.getSnapshot()).canRetryUnconfirmed).toBe(false);
+            expect(snapshotToState(actor.getSnapshot()).canRetryUnconfirmed).toBe(true);
 
-            // When something asks to try again
-            actor.send({type: 'RETRY_WITH_NEW_CHALLENGE'});
+            // When the user tries again
+            actor.send({type: 'RETRY_UNCONFIRMED'});
             await waitForBatchedUpdates();
 
-            // Then nothing is sent, because a second order could ship a second card
-            expect(isAt(DECISION_UNCONFIRMED)).toBe(true);
+            // Then the same order request goes out again rather than a new one
             expect(getAuthorizeRuns()).toBe(1);
+            expect(scenarioActionCalls).toHaveLength(3);
+            expect(scenarioActionCalls.at(2)?.input.signedChallenge).toBe(MFA_TEST_SIGNED_CHALLENGE);
 
-            // When the user closes the screen
+            // When its answer is lost too and the user closes the screen
+            await settleScenarioAction(LOST);
+            expect(isAt(DECISION_UNCONFIRMED)).toBe(true);
             actor.send({type: 'REQUEST_CANCEL'});
             await waitForBatchedUpdates();
 
@@ -535,7 +502,7 @@ describe('MFA resend of a scenario action whose answer was lost', () => {
             expect(snapshotToState(actor.getSnapshot()).canRetryUnconfirmed).toBe(false);
 
             // When something asks to try again anyway
-            actor.send({type: 'RETRY_WITH_NEW_CHALLENGE'});
+            actor.send({type: 'RETRY_UNCONFIRMED'});
             await waitForBatchedUpdates();
 
             // Then nothing is signed or sent

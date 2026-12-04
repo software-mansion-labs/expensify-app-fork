@@ -114,9 +114,6 @@ type MultifactorAuthenticationScenarioBase<T extends Record<string, unknown> = E
      */
     onCancel?: (payload: MultifactorAuthenticationScenarioAdditionalParams<MultifactorAuthenticationScenario> | undefined) => Promise<MFAError>;
 
-    /** Whether running the action again with a fresh challenge is safe. */
-    idempotent?: true;
-
     /**
      * Copy for the screen shown when the app can't tell whether the action went through. `retrySubtitle` shows next to
      * "Try again" and `checkSubtitle` when no retry is offered. Whatever is left out falls back to the generic copy.
