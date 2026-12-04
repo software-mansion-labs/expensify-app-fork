@@ -9263,6 +9263,8 @@ const CONST = {
         MULTIFACTOR_AUTHENTICATION: {
             AUTHORIZE_TRANSACTION_DENY: 'MultifactorAuthentication-AuthorizeTransactionDeny',
             AUTHORIZE_TRANSACTION_APPROVE: 'MultifactorAuthentication-AuthorizeTransactionApprove',
+            UNCONFIRMED_TRY_AGAIN: 'MultifactorAuthentication-UnconfirmedTryAgain',
+            UNCONFIRMED_CLOSE: 'MultifactorAuthentication-UnconfirmedClose',
         },
         AGENTS: {
             TABLE_ROW: 'Agents-TableRow',
