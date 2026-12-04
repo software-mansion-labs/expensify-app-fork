@@ -99,7 +99,7 @@ describe('the MFA "couldn\'t confirm" screen', () => {
         jest.clearAllMocks();
     });
 
-    it('says it is trying again while the re-sent request runs, then offers trying again for an idempotent scenario', async () => {
+    it('says it is trying again while the re-sent request runs, then offers trying again', async () => {
         // Given the scenario action's answer was lost
         await openUnconfirmedScreen((executeScenario) => executeScenario(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.BIOMETRICS_TEST));
 
@@ -117,19 +117,19 @@ describe('the MFA "couldn\'t confirm" screen', () => {
         expect(screen.getByText(translateLocal('common.close'))).toBeOnTheScreen();
     });
 
-    it("offers only acknowledging for a scenario that isn't idempotent, with the scenario's own copy", async () => {
+    it("uses the scenario's own title and still offers trying again for the card order", async () => {
         // Given the card order's answer was lost
         await openUnconfirmedScreen((executeScenario) => executeScenario(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.SET_PIN_ORDER_CARD, CARD_ORDER_PAYLOAD));
 
         // When the re-sent answer is lost too
         await settle(() => executeScenarioActionControl.resolve(LOST));
 
-        // Then the screen uses the card order copy and offers no retry, since a second order could ship a second card
+        // Then the screen uses the card order title and offers a retry, since re-sending the same request can't order twice
         expect(screen.getByTestId(TEST_ID.UNCONFIRMED_SCREEN)).toBeOnTheScreen();
         expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.cardOrder.title'))).toBeOnTheScreen();
-        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.cardOrder.checkSubtitle'))).toBeOnTheScreen();
-        expect(screen.queryByTestId(TEST_ID.UNCONFIRMED_RETRY_BUTTON)).not.toBeOnTheScreen();
-        expect(screen.getByText(translateLocal('common.buttonConfirm'))).toBeOnTheScreen();
+        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.retrySubtitle'))).toBeOnTheScreen();
+        expect(screen.getByTestId(TEST_ID.UNCONFIRMED_RETRY_BUTTON)).toBeOnTheScreen();
+        expect(screen.getByText(translateLocal('common.close'))).toBeOnTheScreen();
     });
 
     it("keeps the scenario's title but not its Try again copy when a confirmed cancel left no retry", async () => {
@@ -152,7 +152,7 @@ describe('the MFA "couldn\'t confirm" screen', () => {
         expect(screen.getByText(translateLocal('common.buttonConfirm'))).toBeOnTheScreen();
     });
 
-    it('signs a fresh challenge and runs the action again when Try again is pressed', async () => {
+    it('re-sends the request without a new prompt when Try again is pressed', async () => {
         // Given the screen offers trying again
         await openUnconfirmedScreen((executeScenario) => executeScenario(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.BIOMETRICS_TEST));
         await settle(() => executeScenarioActionControl.resolve(LOST));
@@ -161,11 +161,11 @@ describe('the MFA "couldn\'t confirm" screen', () => {
         fireEvent.press(screen.getByTestId(TEST_ID.UNCONFIRMED_RETRY_BUTTON));
         await waitForBatchedUpdatesWithAct();
 
-        // Then the prompt is back and the flow signs again, which only a waiting authorize call can prove
+        // Then the prompt says the request is being sent again
         expect(screen.queryByTestId(TEST_ID.UNCONFIRMED_SCREEN)).not.toBeOnTheScreen();
-        await settle(() => authorizeControl.resolve({success: true, signedChallenge: MFA_TEST_SIGNED_CHALLENGE, authenticationMethod: MFA_TEST_AUTH_METHOD}));
+        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.retrying'))).toBeOnTheScreen();
 
-        // When the action sent with the fresh challenge succeeds
+        // When the server answers the re-sent request with a success
         await settle(() => executeScenarioActionControl.resolve({success: true, scenarioResponse: MFA_TEST_SCENARIO_RESPONSE}));
         await settle(() => finalizeOutcomeControl.resolve(MFA_TEST_FINALIZE_OUTCOME_SHOW_SCREEN));
 

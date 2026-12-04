@@ -112,13 +112,10 @@ type MfaContext = {
     /** How many times the current signed request was re-sent after its answer was lost. A fresh challenge starts it over. */
     resendAttempts: number;
 
-    /** Whether the user tried again with a fresh challenge after the app couldn't confirm the result, which stays unknown. */
-    hasRetriedUnconfirmed: boolean;
-
     /** Why each scenario action re-send in this flow happened, across every signed challenge. Reported with the outcome. */
     resendReasons: ResendReason[];
 
-    /** How many times the user tried again with a fresh challenge after the app couldn't confirm the result. */
+    /** How many times the user re-sent the request after the app couldn't confirm the result. */
     userRetries: number;
 };
 
@@ -176,7 +173,7 @@ type MfaEvent =
     | {type: 'NETWORK_OFFLINE'}
     | {type: 'NETWORK_ONLINE'}
     // Runs the scenario action again with a fresh challenge after the app couldn't confirm the first one.
-    | {type: 'RETRY_WITH_NEW_CHALLENGE'};
+    | {type: 'RETRY_UNCONFIRMED'};
 
 /** Describes the input the machine passes to the device-check actor. */
 type ValidateDeviceInput = {allowedAuthenticationMethods: AllowedAuthenticationMethods};
