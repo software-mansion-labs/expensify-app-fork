@@ -96,11 +96,15 @@ type RecoverableStepDone = {event: {output: MFAResult}};
 
 /**
  * Why a step goes back to registration, and what else that leaves stale. The server answers `Registration required`
- * only to an authentication challenge (requested while signing) or a scenario action, and only signing can fail on
- * the local key, so each step wires only the causes it can hit.
+ * only to an authentication challenge (requested while signing) or a scenario action, and `No pending registration
+ * challenge` only to a key registration, and only signing can fail on the local key, so each step wires only the
+ * causes it can hit.
  * - `keyUnknownToServer`: the Onyx copy of the server's key list is stale too. On web, registration excludes the
  *   local passkeys that list still contains, so a stale entry would make the authenticator refuse the new passkey.
  * - `localKeyUnusable`: the authorize actor already deleted the key, so nothing else needs clearing.
+ * - `registrationChallengeGone`: the server keeps a registration challenge only for a while, and the soft prompt,
+ *   the cancel dialog or an offline wait can hold the flow longer. Recovery drops the challenge itself, and the key
+ *   made for it is never registered, so nothing else needs clearing.
  */
 const RECOVERY_CAUSES = {
     keyUnknownToServer: {
@@ -109,6 +113,10 @@ const RECOVERY_CAUSES = {
     },
     localKeyUnusable: {
         reasons: CONST.MULTIFACTOR_AUTHENTICATION.CREDENTIAL_FAILURES_REQUIRING_LOCAL_DELETION,
+        actions: [],
+    },
+    registrationChallengeGone: {
+        reasons: new Set<MultifactorAuthenticationReason>([CONST.MULTIFACTOR_AUTHENTICATION.REASON.CLIENT_ERRORS.NO_PENDING_REGISTRATION_CHALLENGE]),
         actions: [],
     },
 } as const;
@@ -524,6 +532,7 @@ const MFAMachine = setup({
                                                     return {keyInfo: context.registrationKeyInfo};
                                                 },
                                                 onDone: [
+                                                    getRecoveryTransition(MFA_STATE.REGISTERING_KEY, 'registrationChallengeGone'),
                                                     {
                                                         guard: ({event}) => !event.output.success,
                                                         target: OUTCOME_TARGET,

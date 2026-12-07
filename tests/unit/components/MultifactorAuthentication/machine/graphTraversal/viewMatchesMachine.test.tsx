@@ -294,7 +294,8 @@ const testConfig = {
             expect(screen.queryAllByTestId(TEST_ID.OUTCOME_SCREEN)).toHaveLength(0);
             expect(mfaNavigationRef.getCurrentRoute()?.name).toBe(SCREENS.MULTIFACTOR_AUTHENTICATION.PROMPT);
             expect(state.context.error).toBeUndefined();
-            expect(state.context.softPromptApproved).toBe(false);
+            // A recovered flow asks again and keeps the earlier approval for the outcome telemetry.
+            expect(state.context.softPromptApproved && state.context.recoveryAttempts === 0).toBe(false);
             if (isOffline(state)) {
                 return;
             }

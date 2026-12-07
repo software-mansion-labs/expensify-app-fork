@@ -109,7 +109,10 @@ type MfaContext = {
 };
 
 /** The steps whose failure a fresh key registration can fix. */
-type RecoverableStep = typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.SIGNING_CHALLENGE | typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.EXECUTING_SCENARIO_ACTION;
+type RecoverableStep =
+    | typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.REGISTERING_KEY
+    | typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.SIGNING_CHALLENGE
+    | typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.EXECUTING_SCENARIO_ACTION;
 
 /** See `MfaContext.recoveredFrom`. */
 type RecoveredFrom = {reason: MultifactorAuthenticationReason; step: RecoverableStep};
