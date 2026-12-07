@@ -8,7 +8,7 @@ import {EXPAND_COLLAPSE_DURATION} from '@hooks/useExpandCollapseAnimation';
 import useKeyboardShortcut from '@hooks/useKeyboardShortcut';
 import useOnyx from '@hooks/useOnyx';
 import useStableIndexedHandler from '@hooks/useStableIndexedHandler';
-import {isFocusSyncInProgress} from '@hooks/useSyncFocus';
+import {isSyncFocusInProgress} from '@hooks/useSyncFocus';
 import useThemeStyles from '@hooks/useThemeStyles';
 
 import setSearchRowFocused from '@libs/actions/SearchRowFocus';
@@ -151,8 +151,8 @@ function useSearchListFocus({
         if (isFocusRestoreInProgress()) {
             return true;
         }
-        // The list already focused this element's item, so moving its focus again from the event could only undo that.
-        if (isFocusSyncInProgress()) {
+        // Rows receive focus through Onyx after the index changes. Syncing DOM focus must not write an older index back to the list.
+        if (isSyncFocusInProgress()) {
             return true;
         }
         // Prevent unexpected scrolling on mobile Chrome after the context menu closes by ignoring programmatic focus not triggered by direct user interaction.

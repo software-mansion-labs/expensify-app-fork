@@ -39,11 +39,11 @@ jest.mock('@components/Search/SearchList/BaseSearchList/useRevealFocusStop', () 
 let mockTabBarCoveredHeight = 0;
 jest.mock('@components/Navigation/TabBarBottomContent/useTabBarCoveredHeight', () => () => mockTabBarCoveredHeight);
 
-let mockIsFocusSyncInProgress = false;
+let mockIsSyncFocusInProgress = false;
 jest.mock('@hooks/useSyncFocus', () => ({
     __esModule: true,
     default: jest.requireActual<{default: unknown}>('@hooks/useSyncFocus').default,
-    isFocusSyncInProgress: () => mockIsFocusSyncInProgress,
+    isSyncFocusInProgress: () => mockIsSyncFocusInProgress,
 }));
 
 let mockEditingCellState = {focusedCellId: undefined, isEditingCell: false, wasRecentlyEditingCell: false};
@@ -169,7 +169,7 @@ beforeEach(() => {
     mockRevealFocusStop.mockClear();
     mockUseRevealFocusStop.mockClear();
     mockTabBarCoveredHeight = 0;
-    mockIsFocusSyncInProgress = false;
+    mockIsSyncFocusInProgress = false;
     mockEditingCellState = {focusedCellId: undefined, isEditingCell: false, wasRecentlyEditingCell: false};
     activateExpense.mockClear();
 });
@@ -249,9 +249,9 @@ describe('BaseSearchList with focus stops', () => {
         renderList(STOPS_WITH_OPEN_GROUP);
 
         // When the expense takes browser focus because a cell is mirroring the list's focus, not because of the user
-        mockIsFocusSyncInProgress = true;
+        mockIsSyncFocusInProgress = true;
         fireEvent(screen.getByTestId('expense'), 'focus', {nativeEvent: {}, stopPropagation: jest.fn()});
-        mockIsFocusSyncInProgress = false;
+        mockIsSyncFocusInProgress = false;
 
         // Then the list's focus stays where it was, so mirrored cells can't move it back and forth
         expect(screen.queryByText('expense focused')).not.toBeOnTheScreen();
