@@ -38,9 +38,8 @@ let mockTabBarCoveredHeight = 0;
 jest.mock('@components/Navigation/TabBarBottomContent/useTabBarCoveredHeight', () => () => mockTabBarCoveredHeight);
 
 let mockIsSyncFocusInProgress = false;
-jest.mock('@hooks/useSyncFocus', () => ({
-    __esModule: true,
-    default: jest.requireActual<{default: unknown}>('@hooks/useSyncFocus').default,
+jest.mock('@hooks/useSyncFocus/useSyncFocusImplementation', () => ({
+    ...jest.requireActual<Record<string, unknown>>('@hooks/useSyncFocus/useSyncFocusImplementation'),
     isSyncFocusInProgress: () => mockIsSyncFocusInProgress,
 }));
 
