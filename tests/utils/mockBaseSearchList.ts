@@ -1,9 +1,9 @@
 import {act} from '@testing-library/react-native';
 
 /**
- * Test-only wrapper around `BaseSearchList` that still renders the real list, but captures its `onSelectRow`, `data`
- * and focus stops. The list calls `onSelectRow` when Enter is pressed on its focused row, so this lets a test activate
- * any row the same way, without going through the keyboard handler.
+ * Test-only wrapper around `BaseSearchList` that still renders the real list, but captures its `onSelectRow`, `data`,
+ * focus stops and `onActivateNestedStop`. The list calls those two callbacks when Enter is pressed on what has focus,
+ * so this lets a test activate any row or focus stop the same way, without going through the keyboard handler.
  *
  * Wire it up with `jest.mock('@components/Search/SearchList/BaseSearchList', ...)` returning this module's default export,
  * which is the mocked module, through `jest.requireActual`, and call `resetMockBaseSearchList` in `beforeEach`.
@@ -19,6 +19,7 @@ type CapturedListProps = {
     onSelectRow: (item: SearchListItem) => void;
     data: SearchListItem[];
     focusStops?: readonly SearchListFocusStop[];
+    onActivateNestedStop?: (stop: SearchListFocusStop) => void;
 };
 
 const capturedListProps: Partial<CapturedListProps> = {};
@@ -30,6 +31,7 @@ function MockBaseSearchList(props: CapturedListProps) {
     capturedListProps.onSelectRow = props.onSelectRow;
     capturedListProps.data = props.data;
     capturedListProps.focusStops = props.focusStops;
+    capturedListProps.onActivateNestedStop = props.onActivateNestedStop;
     return createElement(ActualBaseSearchList, props);
 }
 
@@ -52,11 +54,24 @@ function getFocusStops() {
     return capturedListProps.focusStops;
 }
 
+/**
+ * Calls the list's `onActivateNestedStop` with the stop with this key, the way Enter on that stop does.
+ * The stop's own action isn't run.
+ */
+function callOnActivateNestedStop(keyForList: string) {
+    const stop = capturedListProps.focusStops?.find((candidate) => candidate.keyForList === keyForList);
+    if (!stop) {
+        throw new Error(`No focus stop for ${keyForList}`);
+    }
+    act(() => capturedListProps.onActivateNestedStop?.(stop));
+}
+
 function resetMockBaseSearchList() {
     capturedListProps.onSelectRow = undefined;
     capturedListProps.data = undefined;
     capturedListProps.focusStops = undefined;
+    capturedListProps.onActivateNestedStop = undefined;
 }
 
 export default {__esModule: true, default: MockBaseSearchList};
-export {activateListRow, getFocusStopKeys, getFocusStops, resetMockBaseSearchList};
+export {callOnActivateNestedStop, activateListRow, getFocusStopKeys, getFocusStops, resetMockBaseSearchList};

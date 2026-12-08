@@ -602,6 +602,7 @@ function TransactionGroupListItemImpl({
                                 onLongPress={onExpandedRowLongPress}
                                 nonPersonalAndWorkspaceCards={nonPersonalAndWorkspaceCards}
                                 onUndelete={onUndelete}
+                                groupKey={groupItem.keyForList}
                             />
                         </AnimatedCollapsible>
                     </View>

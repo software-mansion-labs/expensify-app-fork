@@ -244,6 +244,9 @@ type TransactionGroupListItemType = ListItem & {
     /** Where the group's own search last started reading, which only its Show more link moves past the first page */
     transactionsOffset?: number;
 
+    /** Whether the group's own search is loading, during which a spinner replaces its Show more link */
+    isLoadingTransactions?: boolean;
+
     /** Whether the report has visible violations for user */
     hasVisibleViolations?: boolean;
 
@@ -634,6 +637,12 @@ type TransactionGroupListExpandedProps<TItem extends ListItem> = Pick<
 
     /** Sync key that ties these rows' horizontal scroll to the group's column header, which lives in a sibling row. */
     syncScrollKey?: string;
+
+    /**
+     * The group's own key, unprefixed on wide layouts too, so its focus stops keep one key on every layout. Without it,
+     * the group's expenses and Show more link aren't focus stops.
+     */
+    groupKey?: string;
 };
 
 const GROUP_ITEM_TYPES = {

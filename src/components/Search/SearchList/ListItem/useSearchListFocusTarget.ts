@@ -11,8 +11,8 @@ import type {NativeSyntheticEvent, View} from 'react-native';
 import {useLayoutEffect, useRef} from 'react';
 
 type SearchListFocusTargetParams = {
-    /** The key of the list's focus stop for this element */
-    keyForList: string;
+    /** The key of the list's focus stop for this element, which isn't a stop without one */
+    keyForList: string | undefined;
 
     /** What Enter does while it has focus */
     activate?: () => void;
@@ -51,7 +51,7 @@ function useSearchListFocusTarget({keyForList, activate}: SearchListFocusTargetP
     const moveListFocusToTarget = (event: NativeSyntheticEvent<ExtendedTargetedEvent>) => {
         // The row holding this element is focusable too, and would take the focus back if the event reached it. A list
         // without a stop for this element, such as the report list, leaves the focus to the row.
-        if (!moveFocusToTarget(keyForList, event)) {
+        if (!keyForList || !moveFocusToTarget(keyForList, event)) {
             return;
         }
         event.stopPropagation();

@@ -1,29 +1,183 @@
-import type {SearchListFocusStop} from './BaseSearchList/types';
-import type {SearchListItem} from './ListItem/types';
+/**
+ * An open group's expenses live inside one list row, so without their own focus stops the arrow keys would jump over
+ * them from one group to the next.
+ */
+import isTransactionGroupListItemType from '@libs/isTransactionGroupListItemType';
+import {isTransactionPendingDelete} from '@libs/TransactionUtils';
 
-import {isGroupChildrenContainerItem} from './ListItem/types';
+import type {SearchListFocusStop} from './BaseSearchList/types';
+import type {SearchListItem, TransactionGroupListItemType, TransactionListItemType} from './ListItem/types';
+
+import getGroupShowMoreState from './ListItem/getGroupShowMoreState';
+import {isGroupChildrenContainerItem, isGroupHeaderItem} from './ListItem/types';
+
+/** A group's own row */
+type GroupFocusStop = SearchListFocusStop & {
+    kind: 'group';
+    isRow: true;
+
+    /** The group's own key, the same on wide and narrow layouts, unlike the key of its header row */
+    groupKey: string;
+};
+
+/** An expense of an open group, or the group's "Show more" link */
+type OpenGroupFocusStop = SearchListFocusStop & {
+    kind: 'expense' | 'showMore';
+    isRow: false;
+
+    /** The group's own key, the same on wide and narrow layouts, unlike the key of its header row */
+    groupKey: string;
+
+    /** An expense's position among its group's expenses, or for "Show more", the position the next page starts at */
+    indexInGroup: number;
+};
+
+/** A row that isn't in a group */
+type UngroupedRowFocusStop = SearchListFocusStop & {
+    kind: 'ungroupedRow';
+    isRow: true;
+};
+
+type GroupedFocusStop = GroupFocusStop | OpenGroupFocusStop | UngroupedRowFocusStop;
 
 type BuildGroupedFocusStopsParams = {
     /** The rows the list renders, where wide layouts split each group into a header row and a children row */
     listData: SearchListItem[];
+
+    /** Keys of the open groups */
+    expandedGroups: ReadonlySet<string>;
+
+    isOffline: boolean;
+
+    /** The group whose "Show more" was pressed with Enter and whose next page hasn't arrived yet */
+    pendingShowMoreGroupKey?: string;
 };
 
-/**
- * Returns the arrow-key focus stops of the grouped expense list: one per rendered row, except the children rows of
- * wide layouts, which the arrow keys skip so focus goes from one group's header to the next.
- */
-function buildGroupedFocusStops({listData}: BuildGroupedFocusStopsParams): SearchListFocusStop[] {
-    const stops: SearchListFocusStop[] = [];
+function getShowMoreFocusKey(groupKey: string) {
+    return `showMore_${groupKey}`;
+}
+
+/** The same expense can be in two open groups, like two violation groups, so its stop is keyed by its group too. */
+function getExpenseFocusKey(groupKey: string, transactionKeyForList: string) {
+    return `${groupKey}_${transactionKeyForList}`;
+}
+
+/** The expenses an open group shows. Online, a pending delete is hidden, so it can't take focus. */
+function getFocusableExpenses(group: TransactionGroupListItemType, isOffline: boolean): TransactionListItemType[] {
+    if (isOffline) {
+        return group.transactions;
+    }
+    return group.transactions.filter((transaction) => !isTransactionPendingDelete(transaction));
+}
+
+function isGroupedFocusStop(stop: SearchListFocusStop): stop is GroupedFocusStop {
+    return 'kind' in stop;
+}
+
+function addOpenGroupStops(
+    stops: GroupedFocusStop[],
+    group: TransactionGroupListItemType,
+    groupKey: string,
+    position: Pick<SearchListFocusStop, 'rowIndex' | 'stickyRowIndex'>,
+    {isOffline, pendingShowMoreGroupKey}: Pick<BuildGroupedFocusStopsParams, 'isOffline' | 'pendingShowMoreGroupKey'>,
+) {
+    const expenses = getFocusableExpenses(group, isOffline);
+    for (const [indexInGroup, transaction] of expenses.entries()) {
+        stops.push({kind: 'expense', keyForList: getExpenseFocusKey(groupKey, transaction.keyForList), isRow: false, groupKey, indexInGroup, ...position});
+    }
+
+    const {shouldDisplayShowMoreButton} = getGroupShowMoreState({
+        // Only the grouped expense list has these stops. Search renders expense report searches with their own list, so
+        // its groups always load more through their own search.
+        isExpenseReportType: false,
+        transactionsCount: group.transactions.length,
+        hasMoreResults: group.hasMoreTransactions,
+        isLoading: group.isLoadingTransactions,
+        offset: group.transactionsOffset,
+        isOffline,
+    });
+
+    // While the next page loads, the spinner replaces the link. Its stop stays, so focus waits there for the new expenses.
+    if (shouldDisplayShowMoreButton || pendingShowMoreGroupKey === groupKey) {
+        stops.push({kind: 'showMore', keyForList: getShowMoreFocusKey(groupKey), isRow: false, groupKey, indexInGroup: expenses.length, ...position});
+    }
+}
+
+function buildGroupedFocusStops({listData, expandedGroups, isOffline, pendingShowMoreGroupKey}: BuildGroupedFocusStopsParams): GroupedFocusStop[] {
+    const stops: GroupedFocusStop[] = [];
+    const openGroupParams = {isOffline, pendingShowMoreGroupKey};
 
     for (const [rowIndex, item] of listData.entries()) {
-        // Focus is tracked by key, so a row without one can't be told apart from the others.
+        // Focus is tracked by key, so a row without one can't be told apart from the others. A children row isn't a
+        // stop itself, because its group's expenses get stops of their own after the group.
         if (!item.keyForList || isGroupChildrenContainerItem(item)) {
             continue;
         }
-        stops.push({keyForList: item.keyForList, rowIndex, isRow: true});
+
+        if (isGroupHeaderItem(item)) {
+            const groupKey = item.groupKeyForList;
+            stops.push({kind: 'group', keyForList: item.keyForList, rowIndex, isRow: true, groupKey});
+
+            // The group's expenses render in the children row right below its header, which sticks to the top over them.
+            if (expandedGroups.has(groupKey)) {
+                addOpenGroupStops(stops, item, groupKey, {rowIndex: rowIndex + 1, stickyRowIndex: rowIndex}, openGroupParams);
+            }
+            continue;
+        }
+
+        if (isTransactionGroupListItemType(item)) {
+            const groupKey = item.keyForList;
+            stops.push({kind: 'group', keyForList: groupKey, rowIndex, isRow: true, groupKey});
+            if (expandedGroups.has(groupKey)) {
+                addOpenGroupStops(stops, item, groupKey, {rowIndex}, openGroupParams);
+            }
+            continue;
+        }
+
+        stops.push({kind: 'ungroupedRow', keyForList: item.keyForList, rowIndex, isRow: true});
     }
 
     return stops;
 }
 
-export default buildGroupedFocusStops;
+/**
+ * Picks where focus goes when the stops change under it:
+ * - from "Show more" to the first expense of the page it loaded, or to the group's last expense when it loaded none
+ * - to the same stop, wherever it moved
+ * - to its group, when the group closed under one of its expenses or its header row changed key with the layout
+ * - otherwise to the same position, clamped to the end of the list
+ */
+function resolveGroupedFocusStopIndex(prevStop: SearchListFocusStop, prevIndex: number, stops: readonly SearchListFocusStop[]): number {
+    const prevGroupedStop = isGroupedFocusStop(prevStop) ? prevStop : undefined;
+    const prevGroupKey = prevGroupedStop?.kind === 'ungroupedRow' ? undefined : prevGroupedStop?.groupKey;
+    const prevShowMore = prevGroupedStop?.kind === 'showMore' ? prevGroupedStop : undefined;
+    const isExpenseInPrevGroup = (stop: SearchListFocusStop): stop is OpenGroupFocusStop => isGroupedFocusStop(stop) && stop.kind === 'expense' && stop.groupKey === prevGroupKey;
+
+    if (prevShowMore) {
+        const firstNewExpenseIndex = stops.findIndex((stop) => isExpenseInPrevGroup(stop) && stop.indexInGroup === prevShowMore.indexInGroup);
+        if (firstNewExpenseIndex >= 0) {
+            return firstNewExpenseIndex;
+        }
+    }
+
+    const sameStopIndex = stops.findIndex((stop) => stop.keyForList === prevStop.keyForList);
+    if (sameStopIndex >= 0) {
+        return sameStopIndex;
+    }
+
+    if (prevGroupKey) {
+        const lastExpenseIndex = prevShowMore ? stops.findLastIndex(isExpenseInPrevGroup) : -1;
+        if (lastExpenseIndex >= 0) {
+            return lastExpenseIndex;
+        }
+        const groupIndex = stops.findIndex((stop) => isGroupedFocusStop(stop) && stop.kind === 'group' && stop.groupKey === prevGroupKey);
+        if (groupIndex >= 0) {
+            return groupIndex;
+        }
+    }
+
+    return Math.min(prevIndex, stops.length - 1);
+}
+
+export {buildGroupedFocusStops, resolveGroupedFocusStopIndex, getShowMoreFocusKey, getExpenseFocusKey, getFocusableExpenses, isGroupedFocusStop};
+export type {GroupedFocusStop};
