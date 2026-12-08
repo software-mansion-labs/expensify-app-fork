@@ -260,12 +260,11 @@ const MFAMachine = setup({
             result.error.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE &&
             context.challengeRetries < CONST.MULTIFACTOR_AUTHENTICATION.MAX_CHALLENGE_RETRIES,
         // The server accepts a signed challenge once, so re-sending the same request either runs the action (the first copy
-        // never arrived) or is refused with AUTHENTICATION_REQUIRED. Only a copy that arrives while the first one still
-        // runs isn't refused, which `REQUEST_TIMEOUT_MS` keeps rare.
+        // never arrived) or is refused with AUTHENTICATION_REQUIRED. See `REQUEST_TIMEOUT_MS` for the one exception.
         canResend: ({context}, {result}: {result: MFAResult}) =>
             !result.success && result.error.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE && hasResendLeft({context}),
-        // A request that hangs may still be running on the server, where a second copy isn't refused, so only an action
-        // that is safe to run twice is re-sent after the timeout.
+        // A request that hangs may still be running on the server (see `REQUEST_TIMEOUT_MS`), so only an action that is
+        // safe to run twice is re-sent after the timeout.
         canResendAfterTimeout: ({context}) => hasResendLeft({context}) && isIdempotentScenario({context}),
         // A retry that failed before its request went out says nothing new about the first one, whose result is still unknown.
         canReturnToUnconfirmed: ({context}, {result}: {result: MFAResult}) => !result.success && context.hasRetriedUnconfirmed,
@@ -398,7 +397,6 @@ const MFAMachine = setup({
         // Escape can't leave either state.
         cancelTimeout: CONST.MULTIFACTOR_AUTHENTICATION.CANCEL_TIMEOUT_MS,
         retryDelay: CONST.MULTIFACTOR_AUTHENTICATION.RETRY_DELAY_MS,
-        // How long the scenario action waits for its answer before it counts as lost.
         requestTimeout: CONST.MULTIFACTOR_AUTHENTICATION.REQUEST_TIMEOUT_MS,
     },
 }).createMachine({
@@ -805,7 +803,7 @@ const MFAMachine = setup({
                                                 ],
                                             },
                                             states: {
-                                                // A hung request counts as lost. Leaving for the re-send stops its actor, so its late answer is ignored.
+                                                // Leaving on the timeout stops the request's actor, so its late answer is ignored.
                                                 // The timer lives here, not on the parent, so `cancellingInFlight` waits on `cancelTimeout` alone.
                                                 [MFA_STATE.AWAITING_RESULT]: {
                                                     after: {
