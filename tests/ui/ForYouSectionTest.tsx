@@ -9,6 +9,7 @@ import Navigation from '@libs/Navigation/Navigation';
 import type * as NetworkStateModule from '@libs/NetworkState';
 
 import ForYouSection from '@pages/home/ForYouSection';
+import useTimeSensitiveItems from '@pages/home/TimeSensitiveSection/useTimeSensitiveItems';
 
 import CONST from '@src/CONST';
 import ONYXKEYS from '@src/ONYXKEYS';
@@ -69,8 +70,21 @@ jest.mock('@react-navigation/native', () => {
     };
 });
 
-const mockNavigateToTransactionThread = jest.fn();
-jest.mock('@hooks/useNavigateToTransactionThread', () => jest.fn(() => mockNavigateToTransactionThread));
+jest.mock('@hooks/useNavigateToTransactionThread', () => jest.fn(() => jest.fn()));
+
+// A deck's cards render report and expense previews, which need far more data than these tests seed. The tests
+// cover which cards For You deals into which deck and how the decks come and go, so each deck renders the keys of
+// its cards instead. A celebrating deck renders text that finishes the celebration when pressed, standing in for
+// its timer.
+const CELEBRATION_TEXT = 'celebrating';
+type MockTodoDeckProps = {deckKey: string; cards: Array<{key: string}>; isCelebrating: boolean; onCelebrationFinish: (deckKey: string) => void};
+jest.mock('@pages/home/ForYouSection/TodoDecks/TodoDeck', () => {
+    const ReactModule = jest.requireActual<typeof React>('react');
+    return ({deckKey, cards, isCelebrating, onCelebrationFinish}: MockTodoDeckProps) =>
+        cards.length === 0 && isCelebrating
+            ? ReactModule.createElement('Text', {testID: `todoDeck-${deckKey}`, onPress: () => onCelebrationFinish(deckKey)}, 'celebrating')
+            : ReactModule.createElement('Text', {testID: `todoDeck-${deckKey}`}, cards.map((card) => card.key).join(','));
+});
 
 // useReviewFlaggedExpenses runs the flagged-expense scan only while the screen is focused. The test harness has
 // no real navigation state, so mock useIsFocused with a toggleable flag: default focused so the review row
@@ -112,7 +126,6 @@ jest.mock('@hooks/useThemeStyles', () =>
 
 jest.mock('@hooks/useTheme', () => jest.fn(() => ({})));
 
-const RECEIPT_SEARCH_ASSET = {testID: 'receipt-search-icon'};
 const USER_SHIELD_ASSET = {testID: 'user-shield-icon'};
 
 // Onyx's key for a domain's pending adminship requesters. Referenced through a variable (rather than a literal
@@ -121,11 +134,6 @@ const DOMAIN_ADMIN_REQUESTERS_KEY = 'domain_adminRequesters' as const;
 
 jest.mock('@hooks/useLazyAsset', () => ({
     useMemoizedLazyExpensifyIcons: jest.fn(() => ({
-        MoneyBag: null,
-        Send: null,
-        ThumbsUp: null,
-        Export: null,
-        ReceiptSearch: RECEIPT_SEARCH_ASSET,
         UserShield: USER_SHIELD_ASSET,
     })),
     useMemoizedLazyIllustrations: jest.fn(() => ({
@@ -142,8 +150,19 @@ jest.mock('react-native-reanimated', () => {
 const mockNavigate = jest.mocked(Navigation.navigate);
 const mockUseResponsiveLayout = jest.mocked(useResponsiveLayout);
 const mockUseTodoCounts = jest.mocked(useTodoCounts);
+const mockUseTimeSensitiveItems = jest.mocked(useTimeSensitiveItems);
 
 const ACCOUNT_ID = 12345;
+
+// The cutoff splits "new" (on/after) from "old" (before) users.
+const NEW_USER_TRIAL_START = '2099-01-01';
+const OLD_USER_TRIAL_START = '2000-01-01';
+
+const TODO_DECK_TEST_ID_PATTERN = /^todoDeck-/;
+
+function getDeckTestID(deckKey: string) {
+    return `todoDeck-${deckKey}`;
+}
 
 type TodoReport = {reportID: string};
 type TodoFixture = {
@@ -286,6 +305,7 @@ describe('ForYouSection', () => {
         });
 
         setTodoCounts(BASE_TODOS);
+        mockUseTimeSensitiveItems.mockReturnValue([]);
 
         await act(async () => {
             await Onyx.multiSet({
@@ -444,23 +464,24 @@ describe('ForYouSection', () => {
 
     describe('EmptyState', () => {
         it('renders EmptyState when there are no todos', async () => {
+            // Given an old user with nothing to do
             await act(async () => {
                 setTodoCounts(BASE_TODOS);
+                await Onyx.set(ONYXKEYS.NVP_FIRST_DAY_FREE_TRIAL, OLD_USER_TRIAL_START);
             });
             await waitForBatchedUpdatesWithAct();
 
+            // When the section renders
             renderForYouSection();
             await waitForBatchedUpdatesWithAct();
 
-            expect(screen.queryByText('Begin')).not.toBeOnTheScreen();
+            // Then no deck shows and the empty state takes their place
+            expect(screen.queryByTestId(TODO_DECK_TEST_ID_PATTERN)).not.toBeOnTheScreen();
+            expect(screen.getByTestId('forYouEmptyState')).toBeOnTheScreen();
         });
     });
 
     describe('new-vs-old user visibility', () => {
-        // The cutoff splits "new" (on/after) from "old" (before) users.
-        const NEW_USER_TRIAL_START = '2099-01-01';
-        const OLD_USER_TRIAL_START = '2000-01-01';
-
         it('renders nothing for a new user with no todos', async () => {
             await act(async () => {
                 setTodoCounts(BASE_TODOS);
@@ -473,7 +494,7 @@ describe('ForYouSection', () => {
 
             expect(screen.queryByText('homePage.toDos')).not.toBeOnTheScreen();
             expect(screen.queryByTestId('forYouEmptyState')).not.toBeOnTheScreen();
-            expect(screen.queryByText('Begin')).not.toBeOnTheScreen();
+            expect(screen.queryByTestId(TODO_DECK_TEST_ID_PATTERN)).not.toBeOnTheScreen();
         });
 
         it('renders the empty state for an old user with no todos', async () => {
@@ -489,7 +510,8 @@ describe('ForYouSection', () => {
             expect(screen.getByTestId('forYouEmptyState')).toBeOnTheScreen();
         });
 
-        it('renders to-do items for a new user who has todos', async () => {
+        it('renders the to-do decks for a new user who has todos', async () => {
+            // Given a new user with one report to submit
             await act(async () => {
                 setTodoCounts({
                     ...BASE_TODOS,
@@ -499,14 +521,16 @@ describe('ForYouSection', () => {
             });
             await waitForBatchedUpdatesWithAct();
 
+            // When the section renders
             renderForYouSection();
             await waitForBatchedUpdatesWithAct();
 
-            expect(screen.getByText('homePage.toDos')).toBeOnTheScreen();
-            expect(screen.getByText('Begin')).toBeOnTheScreen();
+            // Then the submit deck holds that report's card
+            expect(screen.getByTestId(getDeckTestID(CONST.SEARCH.SEARCH_KEYS.SUBMIT))).toHaveTextContent(`${CONST.SEARCH.SEARCH_KEYS.SUBMIT}_1`);
         });
 
         it('keeps the section visible for a new user after to-dos clear once a to-do has been seen', async () => {
+            // Given a new user with one report to submit, which marks a to-do as seen
             await act(async () => {
                 setTodoCounts({
                     ...BASE_TODOS,
@@ -518,17 +542,18 @@ describe('ForYouSection', () => {
 
             const {rerender} = renderForYouSection();
             await waitForBatchedUpdatesWithAct();
+            expect(screen.getByTestId(getDeckTestID(CONST.SEARCH.SEARCH_KEYS.SUBMIT))).toBeOnTheScreen();
 
-            // The section renders to-dos and persists the "has seen a to-do" flag.
-            expect(screen.getByText('Begin')).toBeOnTheScreen();
-
-            // Clearing the to-dos must not unmount the section. It should stay visible (now the empty state).
+            // When the report is submitted and its deck finishes celebrating
             setTodoCounts(BASE_TODOS);
             rerender(<ForYouSectionHarness />);
             await waitForBatchedUpdatesWithAct();
+            fireEvent.press(screen.getByText(CELEBRATION_TEXT));
+            await waitForBatchedUpdatesWithAct();
 
+            // Then the section stays, now showing the empty state
             expect(screen.getByTestId('forYouEmptyState')).toBeOnTheScreen();
-            expect(screen.queryByText('Begin')).not.toBeOnTheScreen();
+            expect(screen.queryByTestId(TODO_DECK_TEST_ID_PATTERN)).not.toBeOnTheScreen();
         });
 
         it('renders nothing for a user still going through onboarding before the trial date arrives', async () => {
@@ -543,7 +568,7 @@ describe('ForYouSection', () => {
             await waitForBatchedUpdatesWithAct();
 
             expect(screen.queryByTestId('forYouEmptyState')).not.toBeOnTheScreen();
-            expect(screen.queryByText('Begin')).not.toBeOnTheScreen();
+            expect(screen.queryByTestId(TODO_DECK_TEST_ID_PATTERN)).not.toBeOnTheScreen();
         });
 
         it('still shows the skeleton during the initial load for a new user', async () => {
@@ -595,8 +620,9 @@ describe('ForYouSection', () => {
         });
     });
 
-    describe('review row', () => {
+    describe('fix deck', () => {
         it('is not rendered when there are no flagged expenses', async () => {
+            // Given a report to submit and no flagged expense
             await act(async () => {
                 setTodoCounts({
                     ...BASE_TODOS,
@@ -605,39 +631,33 @@ describe('ForYouSection', () => {
             });
             await waitForBatchedUpdatesWithAct();
 
+            // When the section renders
             renderForYouSection();
             await waitForBatchedUpdatesWithAct();
 
-            expect(screen.queryByText(/homePage\.forYouSection\.reviewExpenses/)).not.toBeOnTheScreen();
+            // Then only the submit deck shows
+            expect(screen.queryByTestId(getDeckTestID(CONST.HOME.TODO_FIX_DECK))).not.toBeOnTheScreen();
+            expect(screen.getByTestId(getDeckTestID(CONST.SEARCH.SEARCH_KEYS.SUBMIT))).toBeOnTheScreen();
         });
 
-        it('renders with the count-1 string when exactly one expense is flagged', async () => {
+        it('holds one card per flagged expense', async () => {
+            // Given two flagged expenses
             await act(async () => {
                 setTodoCounts(BASE_TODOS);
-                await seedFlaggedExpenses({transactionID: 't1', reportID: 'r1'});
+                await seedFlaggedExpenses({transactionID: 't1', reportID: 'r1'}, {transactionID: 't2', reportID: 'r2'});
             });
             await waitForBatchedUpdatesWithAct();
 
+            // When the section renders
             renderForYouSection();
             await waitForBatchedUpdatesWithAct();
 
-            expect(screen.getByText('homePage.forYouSection.reviewExpenses:{"count":1}')).toBeOnTheScreen();
+            // Then each expense gets its own card, so the user can fix them one at a time
+            expect(screen.getByTestId(getDeckTestID(CONST.HOME.TODO_FIX_DECK))).toHaveTextContent(`${CONST.HOME.TODO_FIX_DECK}_t1,${CONST.HOME.TODO_FIX_DECK}_t2`);
         });
 
-        it('renders with the count-N string when multiple expenses are flagged', async () => {
-            await act(async () => {
-                setTodoCounts(BASE_TODOS);
-                await seedFlaggedExpenses({transactionID: 't1', reportID: 'r1'}, {transactionID: 't2', reportID: 'r2'}, {transactionID: 't3', reportID: 'r3'});
-            });
-            await waitForBatchedUpdatesWithAct();
-
-            renderForYouSection();
-            await waitForBatchedUpdatesWithAct();
-
-            expect(screen.getByText('homePage.forYouSection.reviewExpenses:{"count":3}')).toBeOnTheScreen();
-        });
-
-        it('renders the review row above submit/approve/pay/export rows', async () => {
+        it('renders the fix deck above the submit, approve, pay and export decks', async () => {
+            // Given a to-do in every bucket
             await act(async () => {
                 setTodoCounts({
                     ...BASE_TODOS,
@@ -650,44 +670,23 @@ describe('ForYouSection', () => {
             });
             await waitForBatchedUpdatesWithAct();
 
+            // When the section renders
             renderForYouSection();
             await waitForBatchedUpdatesWithAct();
 
-            const reviewTitle = screen.getByText('homePage.forYouSection.reviewExpenses:{"count":1}');
-            const submitTitle = screen.getByText('homePage.forYouSection.submit:{"count":1}');
-            const approveTitle = screen.getByText('homePage.forYouSection.approve:{"count":1}');
-            const payTitle = screen.getByText('homePage.forYouSection.pay:{"count":1}');
-            const exportTitle = screen.getByText('homePage.forYouSection.export:{"count":1}');
-
-            // jest-native renderer assigns sequential _nativeTag-like positions; we rely on
-            // the order returned by getAllByText to verify rendering order.
-            const allTitles = screen.getAllByText(/homePage\.forYouSection\.(reviewExpenses|submit|approve|pay|export):/);
-            const getChildren = (node: {props: {children?: unknown}}) => node.props.children;
-            const titleOrder = allTitles.map(getChildren);
-
-            expect(titleOrder.at(0)).toBe(getChildren(reviewTitle));
-            expect(titleOrder).toEqual([getChildren(reviewTitle), getChildren(submitTitle), getChildren(approveTitle), getChildren(payTitle), getChildren(exportTitle)]);
-        });
-
-        it('exposes a Begin CTA and uses the ReceiptSearch icon asset', async () => {
-            await act(async () => {
-                setTodoCounts(BASE_TODOS);
-                await seedFlaggedExpenses({transactionID: 't1', reportID: 'r1'});
-            });
-            await waitForBatchedUpdatesWithAct();
-
-            const {UNSAFE_root: unsafeRoot} = renderForYouSection();
-            await waitForBatchedUpdatesWithAct();
-
-            expect(screen.getByText('Begin')).toBeOnTheScreen();
-
-            // The ReceiptSearch asset should be passed as the `icon` prop on at least one BaseWidgetItem.
-            // We look for any rendered element whose `icon` prop is the RECEIPT_SEARCH_ASSET reference.
-            const matchingNodes = unsafeRoot.findAll((node) => node.props && (node.props as {icon?: unknown}).icon === RECEIPT_SEARCH_ASSET);
-            expect(matchingNodes.length).toBeGreaterThan(0);
+            // Then the decks keep the order the To-dos rows had
+            const deckKeysInOrder = [
+                CONST.HOME.TODO_FIX_DECK,
+                CONST.SEARCH.SEARCH_KEYS.SUBMIT,
+                CONST.SEARCH.SEARCH_KEYS.APPROVE,
+                CONST.SEARCH.SEARCH_KEYS.PAY,
+                CONST.SEARCH.SEARCH_KEYS.EXPORT,
+            ];
+            expect(screen.getAllByTestId(TODO_DECK_TEST_ID_PATTERN)).toEqual(deckKeysInOrder.map((deckKey) => screen.getByTestId(getDeckTestID(deckKey))));
         });
 
         it('does not surface flagged expenses while the Home tab is blurred (scan skipped)', async () => {
+            // Given a flagged expense and a blurred Home tab
             mockIsFocused = false;
             await act(async () => {
                 setTodoCounts(BASE_TODOS);
@@ -695,13 +694,16 @@ describe('ForYouSection', () => {
             });
             await waitForBatchedUpdatesWithAct();
 
+            // When the section renders
             renderForYouSection();
             await waitForBatchedUpdatesWithAct();
 
-            expect(screen.queryByText(/homePage\.forYouSection\.reviewExpenses/)).not.toBeOnTheScreen();
+            // Then the scan is skipped and no fix deck shows
+            expect(screen.queryByTestId(getDeckTestID(CONST.HOME.TODO_FIX_DECK))).not.toBeOnTheScreen();
         });
 
-        it('keeps the last flagged count after the Home tab is blurred (no flash to empty)', async () => {
+        it('keeps the last flagged cards after the Home tab is blurred (no flash to empty)', async () => {
+            // Given a fix deck rendered while Home is focused
             await act(async () => {
                 setTodoCounts(BASE_TODOS);
                 await seedFlaggedExpenses({transactionID: 't1', reportID: 'r1'});
@@ -710,132 +712,19 @@ describe('ForYouSection', () => {
 
             const {rerender} = renderForYouSection();
             await waitForBatchedUpdatesWithAct();
+            expect(screen.getByTestId(getDeckTestID(CONST.HOME.TODO_FIX_DECK))).toHaveTextContent(`${CONST.HOME.TODO_FIX_DECK}_t1`);
 
-            expect(screen.getByText('homePage.forYouSection.reviewExpenses:{"count":1}')).toBeOnTheScreen();
-
-            // While the Home tab is blurred the scan is skipped, but the hook retains the last computed count
-            // in state, so the row keeps its count instead of flashing back to the empty state.
+            // When the Home tab is blurred
             mockIsFocused = false;
             rerender(<ForYouSectionHarness />);
             await waitForBatchedUpdatesWithAct();
 
-            expect(screen.getByText('homePage.forYouSection.reviewExpenses:{"count":1}')).toBeOnTheScreen();
-        });
-    });
-
-    describe('review row navigation', () => {
-        it('delegates to useNavigateToTransactionThread with the first flagged expense and all sibling transaction IDs', async () => {
-            await act(async () => {
-                setTodoCounts(BASE_TODOS);
-                await seedFlaggedExpenses({transactionID: 't1', reportID: 'r1'}, {transactionID: 't2', reportID: 'r2'});
-                await Onyx.set(`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}r1`, {
-                    action1: {
-                        reportActionID: 'action1',
-                        actionName: CONST.REPORT.ACTIONS.TYPE.IOU,
-                        childReportID: 'thread-r1',
-                        message: {IOUTransactionID: 't1'},
-                    },
-                });
-            });
-            await waitForBatchedUpdatesWithAct();
-
-            renderForYouSection();
-            await waitForBatchedUpdatesWithAct();
-
-            pressFirstBeginButton();
-
-            expect(mockNavigateToTransactionThread).toHaveBeenCalledTimes(1);
-            expect(mockNavigateToTransactionThread).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    transactionID: 't1',
-                    report: expect.objectContaining({reportID: 'r1'}),
-                    transaction: expect.objectContaining({transactionID: 't1'}),
-                    reportActions: expect.arrayContaining([expect.objectContaining({reportActionID: 'action1', childReportID: 'thread-r1'})]),
-                    siblingTransactionIDs: ['t1', 't2'],
-                    backTo: ROUTES.HOME,
-                }),
-            );
-            expect(mockNavigate).not.toHaveBeenCalled();
+            // Then the hook keeps its last list, so the deck doesn't flash away and celebrate
+            expect(screen.getByTestId(getDeckTestID(CONST.HOME.TODO_FIX_DECK))).toHaveTextContent(`${CONST.HOME.TODO_FIX_DECK}_t1`);
         });
 
-        it('opens the flagged expense thread when a lone flagged expense sits inside a multi-transaction report', async () => {
-            // Repro of the deploy blocker: an OPEN expense report with two transactions where only one is still
-            // flagged. transactionCount is 2, so pressing the row must open the flagged expense's thread rather
-            // than the whole report (which would show both the flagged and unflagged expenses).
-            await act(async () => {
-                setTodoCounts(BASE_TODOS);
-                await Onyx.set(
-                    `${ONYXKEYS.COLLECTION.REPORT}r1`,
-                    createMockReport({
-                        reportID: 'r1',
-                        type: CONST.REPORT.TYPE.EXPENSE,
-                        ownerAccountID: ACCOUNT_ID,
-                        stateNum: CONST.REPORT.STATE_NUM.OPEN,
-                        statusNum: CONST.REPORT.STATUS_NUM.OPEN,
-                        transactionCount: 2,
-                    }),
-                );
-                await Onyx.set(`${ONYXKEYS.COLLECTION.TRANSACTION}t1`, {transactionID: 't1', reportID: 'r1', amount: 100, currency: 'USD', created: '2024-01-01', merchant: 'Test Merchant'});
-                await Onyx.set(`${ONYXKEYS.COLLECTION.TRANSACTION}t2`, {transactionID: 't2', reportID: 'r1', amount: 200, currency: 'USD', created: '2024-01-01', merchant: 'Test Merchant'});
-                await Onyx.set(`${ONYXKEYS.COLLECTION.TRANSACTION_VIOLATIONS}t1`, [
-                    {type: CONST.VIOLATION_TYPES.VIOLATION, name: CONST.VIOLATIONS.MISSING_CATEGORY},
-                ] as TransactionViolations);
-            });
-            await waitForBatchedUpdatesWithAct();
-
-            renderForYouSection();
-            await waitForBatchedUpdatesWithAct();
-
-            pressFirstBeginButton();
-
-            expect(mockNavigateToTransactionThread).toHaveBeenCalledTimes(1);
-            expect(mockNavigateToTransactionThread).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    transactionID: 't1',
-                    report: expect.objectContaining({reportID: 'r1'}),
-                    siblingTransactionIDs: ['t1'],
-                    backTo: ROUTES.HOME,
-                }),
-            );
-            // The whole-report route must not be used when the report holds more than one transaction.
-            expect(mockNavigate).not.toHaveBeenCalled();
-        });
-
-        it('opens the report directly when the lone flagged expense is the report only transaction', async () => {
-            // A genuine one-transaction report keeps the shortcut: the transaction thread would be a redundant
-            // duplicate of the report, so navigate straight to the expense report.
-            await act(async () => {
-                setTodoCounts(BASE_TODOS);
-                await Onyx.set(
-                    `${ONYXKEYS.COLLECTION.REPORT}r1`,
-                    createMockReport({
-                        reportID: 'r1',
-                        type: CONST.REPORT.TYPE.EXPENSE,
-                        ownerAccountID: ACCOUNT_ID,
-                        stateNum: CONST.REPORT.STATE_NUM.OPEN,
-                        statusNum: CONST.REPORT.STATUS_NUM.OPEN,
-                        transactionCount: 1,
-                    }),
-                );
-                await Onyx.set(`${ONYXKEYS.COLLECTION.TRANSACTION}t1`, {transactionID: 't1', reportID: 'r1', amount: 100, currency: 'USD', created: '2024-01-01', merchant: 'Test Merchant'});
-                await Onyx.set(`${ONYXKEYS.COLLECTION.TRANSACTION_VIOLATIONS}t1`, [
-                    {type: CONST.VIOLATION_TYPES.VIOLATION, name: CONST.VIOLATIONS.MISSING_CATEGORY},
-                ] as TransactionViolations);
-            });
-            await waitForBatchedUpdatesWithAct();
-
-            renderForYouSection();
-            await waitForBatchedUpdatesWithAct();
-
-            pressFirstBeginButton();
-
-            // Wide layout (default in beforeEach) → EXPENSE_REPORT_RHP.
-            expect(mockNavigate).toHaveBeenCalledTimes(1);
-            expect(mockNavigate).toHaveBeenCalledWith(ROUTES.EXPENSE_REPORT_RHP.getRoute({reportID: 'r1', backTo: ROUTES.HOME}));
-            expect(mockNavigateToTransactionThread).not.toHaveBeenCalled();
-        });
-
-        it('does not render the review row or navigate when a violated transaction is not on a current-user OPEN expense report', async () => {
+        it('is not rendered when a violated transaction is not on a current-user OPEN expense report', async () => {
+            // Given a violation on an expense in a submitted report
             await act(async () => {
                 setTodoCounts(BASE_TODOS);
                 await Onyx.set(
@@ -853,213 +742,147 @@ describe('ForYouSection', () => {
             });
             await waitForBatchedUpdatesWithAct();
 
+            // When the section renders
             renderForYouSection();
             await waitForBatchedUpdatesWithAct();
 
-            expect(screen.queryByText(/homePage\.forYouSection\.reviewExpenses/)).not.toBeOnTheScreen();
-            expect(mockNavigateToTransactionThread).not.toHaveBeenCalled();
+            // Then the expense isn't the user's to fix, so no fix deck shows
+            expect(screen.queryByTestId(getDeckTestID(CONST.HOME.TODO_FIX_DECK))).not.toBeOnTheScreen();
         });
     });
 
-    describe('navigation with multiple reports (Home to-do review)', () => {
-        it('opens the first submit report over Home and hands the rest to the review', async () => {
-            // Given two reports waiting to be submitted
-            await act(async () => {
-                setTodoCounts({
-                    ...BASE_TODOS,
-                    reportsToSubmit: [{reportID: '1'}, {reportID: '2'}],
-                });
-            });
-            await waitForBatchedUpdatesWithAct();
-
-            renderForYouSection();
-            await waitForBatchedUpdatesWithAct();
-
-            // When the user presses Begin on the submit row
-            pressFirstBeginButton();
-            await waitForBatchedUpdatesWithAct();
-
-            // Then the first report opens in the RHP instead of the Spend search, so the user stays on Home
-            expect(mockNavigate).toHaveBeenCalledTimes(1);
-            expect(mockNavigate).toHaveBeenCalledWith(ROUTES.EXPENSE_REPORT_RHP.getRoute({reportID: '1', backTo: ROUTES.HOME}));
-
-            // And both reports are kept for the report screen to page through after each submission
-            expect(await getOnyxValue(ONYXKEYS.RAM_ONLY_HOME_TODO_REVIEW)).toEqual({searchKey: CONST.SEARCH.SEARCH_KEYS.SUBMIT, reportIDs: ['1', '2']});
-        });
-
-        it('opens the first approve report over Home and hands the rest to the review', async () => {
-            // Given two reports waiting for the user's approval
+    describe('skipped cards', () => {
+        it('leaves a skipped card out of its deck', async () => {
+            // Given two reports to approve, the first of which the user skipped
             await act(async () => {
                 setTodoCounts({
                     ...BASE_TODOS,
                     reportsToApprove: [{reportID: '3'}, {reportID: '4'}],
                 });
+                await Onyx.set(ONYXKEYS.RAM_ONLY_HOME_SKIPPED_TODOS, {[`${CONST.SEARCH.SEARCH_KEYS.APPROVE}_3`]: true});
+            });
+            await waitForBatchedUpdatesWithAct();
+
+            // When the section renders
+            renderForYouSection();
+            await waitForBatchedUpdatesWithAct();
+
+            // Then only the other report is left in the approve deck
+            expect(screen.getByTestId(getDeckTestID(CONST.SEARCH.SEARCH_KEYS.APPROVE))).toHaveTextContent(`${CONST.SEARCH.SEARCH_KEYS.APPROVE}_4`);
+        });
+
+        it('brings skipped cards back from the empty state', async () => {
+            // Given an old user who skipped their only report to approve
+            await act(async () => {
+                setTodoCounts({
+                    ...BASE_TODOS,
+                    reportsToApprove: [{reportID: '3'}],
+                });
+                await Onyx.set(ONYXKEYS.NVP_FIRST_DAY_FREE_TRIAL, OLD_USER_TRIAL_START);
+                await Onyx.set(ONYXKEYS.RAM_ONLY_HOME_SKIPPED_TODOS, {[`${CONST.SEARCH.SEARCH_KEYS.APPROVE}_3`]: true});
             });
             await waitForBatchedUpdatesWithAct();
 
             renderForYouSection();
             await waitForBatchedUpdatesWithAct();
+            expect(screen.getByTestId('forYouEmptyState')).toBeOnTheScreen();
 
-            // When the user presses Begin on the approve row
-            pressFirstBeginButton();
+            // When the user presses "Show skipped items"
+            fireEvent.press(screen.getByText('homePage.forYouSection.showSkippedItems'));
             await waitForBatchedUpdatesWithAct();
 
-            // Then the first report opens in the RHP with the approve list behind it
-            expect(mockNavigate).toHaveBeenCalledTimes(1);
-            expect(mockNavigate).toHaveBeenCalledWith(ROUTES.EXPENSE_REPORT_RHP.getRoute({reportID: '3', backTo: ROUTES.HOME}));
-            expect(await getOnyxValue(ONYXKEYS.RAM_ONLY_HOME_TODO_REVIEW)).toEqual({searchKey: CONST.SEARCH.SEARCH_KEYS.APPROVE, reportIDs: ['3', '4']});
+            // Then the skip list is cleared and the card is back in its deck
+            expect(await getOnyxValue(ONYXKEYS.RAM_ONLY_HOME_SKIPPED_TODOS)).toBeUndefined();
+            expect(screen.getByTestId(getDeckTestID(CONST.SEARCH.SEARCH_KEYS.APPROVE))).toHaveTextContent(`${CONST.SEARCH.SEARCH_KEYS.APPROVE}_3`);
+            expect(screen.queryByTestId('forYouEmptyState')).not.toBeOnTheScreen();
+        });
+
+        it('offers skipped cards back even while something else in the card needs the user', async () => {
+            // Given a time-sensitive item and a skipped report to approve
+            mockUseTimeSensitiveItems.mockReturnValue([<React.Fragment key="timeSensitiveItem" />]);
+            await act(async () => {
+                setTodoCounts({
+                    ...BASE_TODOS,
+                    reportsToApprove: [{reportID: '3'}],
+                });
+                await Onyx.set(ONYXKEYS.RAM_ONLY_HOME_SKIPPED_TODOS, {[`${CONST.SEARCH.SEARCH_KEYS.APPROVE}_3`]: true});
+            });
+            await waitForBatchedUpdatesWithAct();
+
+            // When the section renders
+            renderForYouSection();
+            await waitForBatchedUpdatesWithAct();
+
+            // Then the empty state stays away, but the skipped card can still be brought back
+            expect(screen.queryByTestId('forYouEmptyState')).not.toBeOnTheScreen();
+            expect(screen.getByText('homePage.forYouSection.showSkippedItems')).toBeOnTheScreen();
+        });
+
+        it('does not offer skipped cards back when nothing was skipped', async () => {
+            // Given an old user with nothing to do and nothing skipped
+            await act(async () => {
+                setTodoCounts(BASE_TODOS);
+                await Onyx.set(ONYXKEYS.NVP_FIRST_DAY_FREE_TRIAL, OLD_USER_TRIAL_START);
+            });
+            await waitForBatchedUpdatesWithAct();
+
+            // When the section renders
+            renderForYouSection();
+            await waitForBatchedUpdatesWithAct();
+
+            // Then the empty state has no "Show skipped items" button
+            expect(screen.getByTestId('forYouEmptyState')).toBeOnTheScreen();
+            expect(screen.queryByText('homePage.forYouSection.showSkippedItems')).not.toBeOnTheScreen();
         });
     });
 
-    describe('navigation with a single report (direct report route)', () => {
-        describe('wide layout', () => {
-            beforeEach(() => {
-                mockUseResponsiveLayout.mockReturnValue({
-                    shouldUseNarrowLayout: false,
-                    isSmallScreenWidth: false,
-                    isInNarrowPaneModal: false,
-                    isExtraSmallScreenHeight: false,
-                    isMediumScreenWidth: false,
-                    isLargeScreenWidth: true,
-                    isExtraLargeScreenWidth: false,
-                    isExtraSmallScreenWidth: false,
-                    isSmallScreen: false,
-                    onboardingIsMediumOrLargerScreenWidth: true,
-                    isInLandscapeMode: false,
+    describe('deck completion', () => {
+        it('celebrates a deck whose last card goes before the empty state shows', async () => {
+            // Given an old user with one report to approve
+            await act(async () => {
+                setTodoCounts({
+                    ...BASE_TODOS,
+                    reportsToApprove: [{reportID: '3'}],
                 });
+                await Onyx.set(ONYXKEYS.NVP_FIRST_DAY_FREE_TRIAL, OLD_USER_TRIAL_START);
             });
+            await waitForBatchedUpdatesWithAct();
 
-            it('navigates to EXPENSE_REPORT_RHP when submit has exactly one report on wide layout', async () => {
-                const reportID = '42';
-                await act(async () => {
-                    setTodoCounts({
-                        ...BASE_TODOS,
-                        reportsToSubmit: [{reportID}],
-                    });
-                });
-                await waitForBatchedUpdatesWithAct();
+            const {rerender} = renderForYouSection();
+            await waitForBatchedUpdatesWithAct();
 
-                renderForYouSection();
-                await waitForBatchedUpdatesWithAct();
+            // When the report is approved and leaves the approve bucket
+            setTodoCounts(BASE_TODOS);
+            rerender(<ForYouSectionHarness />);
+            await waitForBatchedUpdatesWithAct();
 
-                pressFirstBeginButton();
+            // Then the deck stays to celebrate, and the empty state waits for it
+            expect(screen.getByTestId(getDeckTestID(CONST.SEARCH.SEARCH_KEYS.APPROVE))).toHaveTextContent(CELEBRATION_TEXT);
+            expect(screen.queryByTestId('forYouEmptyState')).not.toBeOnTheScreen();
 
-                expect(mockNavigate).toHaveBeenCalledTimes(1);
-                expect(mockNavigate).toHaveBeenCalledWith(ROUTES.EXPENSE_REPORT_RHP.getRoute({reportID, backTo: ROUTES.HOME}));
-            });
+            // When the celebration finishes
+            fireEvent.press(screen.getByText(CELEBRATION_TEXT));
+            await waitForBatchedUpdatesWithAct();
 
-            it('navigates to EXPENSE_REPORT_RHP when approve has exactly one report on wide layout', async () => {
-                const reportID = '55';
-                await act(async () => {
-                    setTodoCounts({
-                        ...BASE_TODOS,
-                        reportsToApprove: [{reportID}],
-                    });
-                });
-                await waitForBatchedUpdatesWithAct();
-
-                renderForYouSection();
-                await waitForBatchedUpdatesWithAct();
-
-                pressFirstBeginButton();
-
-                expect(mockNavigate).toHaveBeenCalledTimes(1);
-                expect(mockNavigate).toHaveBeenCalledWith(ROUTES.EXPENSE_REPORT_RHP.getRoute({reportID, backTo: ROUTES.HOME}));
-            });
-
-            it('navigates to EXPENSE_REPORT_RHP when pay has exactly one report on wide layout', async () => {
-                const reportID = '66';
-                await act(async () => {
-                    setTodoCounts({
-                        ...BASE_TODOS,
-                        reportsToPay: [{reportID}],
-                    });
-                });
-                await waitForBatchedUpdatesWithAct();
-
-                renderForYouSection();
-                await waitForBatchedUpdatesWithAct();
-
-                pressFirstBeginButton();
-
-                expect(mockNavigate).toHaveBeenCalledTimes(1);
-                expect(mockNavigate).toHaveBeenCalledWith(ROUTES.EXPENSE_REPORT_RHP.getRoute({reportID, backTo: ROUTES.HOME}));
-            });
-
-            it('navigates to EXPENSE_REPORT_RHP when export has exactly one report on wide layout', async () => {
-                const reportID = '77';
-                await act(async () => {
-                    setTodoCounts({
-                        ...BASE_TODOS,
-                        reportsToExport: [{reportID}],
-                    });
-                });
-                await waitForBatchedUpdatesWithAct();
-
-                renderForYouSection();
-                await waitForBatchedUpdatesWithAct();
-
-                pressFirstBeginButton();
-
-                expect(mockNavigate).toHaveBeenCalledTimes(1);
-                expect(mockNavigate).toHaveBeenCalledWith(ROUTES.EXPENSE_REPORT_RHP.getRoute({reportID, backTo: ROUTES.HOME}));
-            });
+            // Then the deck goes and the empty state takes its place
+            expect(screen.queryByTestId(getDeckTestID(CONST.SEARCH.SEARCH_KEYS.APPROVE))).not.toBeOnTheScreen();
+            expect(screen.getByTestId('forYouEmptyState')).toBeOnTheScreen();
         });
 
-        describe('narrow layout', () => {
-            beforeEach(() => {
-                mockUseResponsiveLayout.mockReturnValue({
-                    shouldUseNarrowLayout: true,
-                    isSmallScreenWidth: true,
-                    isInNarrowPaneModal: false,
-                    isExtraSmallScreenHeight: false,
-                    isMediumScreenWidth: false,
-                    isLargeScreenWidth: false,
-                    isExtraLargeScreenWidth: false,
-                    isExtraSmallScreenWidth: false,
-                    isSmallScreen: true,
-                    onboardingIsMediumOrLargerScreenWidth: false,
-                    isInLandscapeMode: false,
-                });
+        it('does not celebrate decks that were empty on the first render', async () => {
+            // Given an old user with nothing to do
+            await act(async () => {
+                setTodoCounts(BASE_TODOS);
+                await Onyx.set(ONYXKEYS.NVP_FIRST_DAY_FREE_TRIAL, OLD_USER_TRIAL_START);
             });
+            await waitForBatchedUpdatesWithAct();
 
-            it('navigates to REPORT_WITH_ID when submit has exactly one report on narrow layout', async () => {
-                const reportID = '99';
-                await act(async () => {
-                    setTodoCounts({
-                        ...BASE_TODOS,
-                        reportsToSubmit: [{reportID}],
-                    });
-                });
-                await waitForBatchedUpdatesWithAct();
+            // When the section renders
+            renderForYouSection();
+            await waitForBatchedUpdatesWithAct();
 
-                renderForYouSection();
-                await waitForBatchedUpdatesWithAct();
-
-                pressFirstBeginButton();
-
-                expect(mockNavigate).toHaveBeenCalledTimes(1);
-                expect(mockNavigate).toHaveBeenCalledWith(ROUTES.REPORT_WITH_ID.getRoute(reportID, undefined, undefined, ROUTES.HOME));
-            });
-
-            it('navigates to REPORT_WITH_ID when approve has exactly one report on narrow layout', async () => {
-                const reportID = '100';
-                await act(async () => {
-                    setTodoCounts({
-                        ...BASE_TODOS,
-                        reportsToApprove: [{reportID}],
-                    });
-                });
-                await waitForBatchedUpdatesWithAct();
-
-                renderForYouSection();
-                await waitForBatchedUpdatesWithAct();
-
-                pressFirstBeginButton();
-
-                expect(mockNavigate).toHaveBeenCalledTimes(1);
-                expect(mockNavigate).toHaveBeenCalledWith(ROUTES.REPORT_WITH_ID.getRoute(reportID, undefined, undefined, ROUTES.HOME));
-            });
+            // Then nothing celebrates, since no card left while the user watched
+            expect(screen.queryByText(CELEBRATION_TEXT)).not.toBeOnTheScreen();
         });
     });
 

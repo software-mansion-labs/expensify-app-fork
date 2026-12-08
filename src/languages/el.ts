@@ -1218,6 +1218,10 @@ const translations: TranslationDeepObject<typeof en> = {
                 other: `Εξαγωγή ${count} αναφορών`,
             }),
             begin: 'Έναρξη',
+            fix: 'Διόρθωση',
+            skipForNow: 'Παράλειψη προς το παρόν',
+            allSet: 'Όλα έτοιμα!',
+            showSkippedItems: 'Εμφάνιση στοιχείων που παραλείφθηκαν',
             emptyStateMessages: {
                 thumbsUpStarsTitle: 'Ολοκληρώσατε!',
                 thumbsUpStarsDescription: 'Μπράβο σας, μείνετε συντονισμένοι για περισσότερες εργασίες.',

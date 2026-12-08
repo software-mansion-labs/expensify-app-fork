@@ -10,7 +10,6 @@ import CONST from '@src/CONST';
 
 import React from 'react';
 
-import EmptyState from './EmptyState';
 import ForYouSkeleton from './ForYouSkeleton';
 
 type ForYouBodyProps = {
@@ -21,12 +20,14 @@ type ForYouBodyProps = {
 
     timeSensitiveRows: React.ReactNode[];
 
-    todoRows: React.ReactNode[];
+    /** The to-do card decks, shown between the time-sensitive group and the remaining to-dos */
+    children: React.ReactNode;
 
-    shouldShowEmptyState: boolean;
+    /** To-dos that aren't cards, such as domain requests, listed below the decks */
+    todoRows: React.ReactNode[];
 };
 
-function ForYouBody({isInitialLoad, shouldShowSkeleton, timeSensitiveRows, todoRows, shouldShowEmptyState}: ForYouBodyProps) {
+function ForYouBody({isInitialLoad, shouldShowSkeleton, timeSensitiveRows, children, todoRows}: ForYouBodyProps) {
     const {translate} = useLocalize();
 
     if (isInitialLoad) {
@@ -40,14 +41,13 @@ function ForYouBody({isInitialLoad, shouldShowSkeleton, timeSensitiveRows, todoR
                 rows={timeSensitiveRows}
                 expandToggleSentryLabel={CONST.SENTRY_LABEL.HOME_PAGE.SECTION_EXPAND_TOGGLE_TIME_SENSITIVE}
             />
+            {children}
             <HomeTaskGroup
                 title={translate('homePage.toDos')}
                 rows={todoRows}
                 expandToggleSentryLabel={CONST.SENTRY_LABEL.HOME_PAGE.SECTION_EXPAND_TOGGLE_TO_DOS}
                 reducedTopGap={timeSensitiveRows.length > 0}
-            >
-                {shouldShowEmptyState ? <EmptyState /> : null}
-            </HomeTaskGroup>
+            />
         </>
     );
 }

@@ -1148,6 +1148,10 @@ const translations: TranslationDeepObject<typeof en> = {
                 other: `Exporter ${count} notes de frais`,
             }),
             begin: 'Commencer',
+            fix: 'Corriger',
+            skipForNow: 'Ignorer pour le moment',
+            allSet: 'Tout est prêt !',
+            showSkippedItems: 'Afficher les éléments ignorés',
             emptyStateMessages: {
                 thumbsUpStarsTitle: 'C’est terminé !',
                 thumbsUpStarsDescription: 'Un grand bravo à vous, restez à l’affût de nouvelles tâches.',

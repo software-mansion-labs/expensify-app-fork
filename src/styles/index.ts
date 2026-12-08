@@ -4600,6 +4600,15 @@ const staticStyles = (theme: ThemeColors) =>
             overflow: 'hidden',
         },
 
+        // The edge of the next Home to-do card, showing below the top card so the user can tell more cards are waiting
+        homeTodoDeckPeekingCard: {
+            position: 'absolute',
+            top: 8,
+            left: 8,
+            right: 8,
+            bottom: -8,
+        },
+
         widgetItemButton: {
             minWidth: variables.widgetItemButtonMinWidth,
         },

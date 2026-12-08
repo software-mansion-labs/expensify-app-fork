@@ -167,4 +167,5 @@ function useViolations(violations: TransactionViolation[], shouldShowOnlyViolati
 }
 
 export default useViolations;
+export {violationNameToField};
 export type {ViolationField};

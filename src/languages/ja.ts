@@ -1132,6 +1132,10 @@ const translations: TranslationDeepObject<typeof en> = {
                 other: `${count} 件のレポートをエクスポート`,
             }),
             begin: '開始',
+            fix: '修正',
+            skipForNow: '今はスキップ',
+            allSet: '準備完了！',
+            showSkippedItems: 'スキップした項目を表示',
             emptyStateMessages: {
                 thumbsUpStarsTitle: '完了しました！',
                 thumbsUpStarsDescription: 'この調子です！新しいタスクをお楽しみに。',

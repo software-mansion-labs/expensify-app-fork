@@ -1143,6 +1143,10 @@ const translations: TranslationDeepObject<typeof en> = {
                 other: `Exporteer ${count} rapporten`,
             }),
             begin: 'Begin',
+            fix: 'Herstellen',
+            skipForNow: 'Nu overslaan',
+            allSet: 'Alles klaar!',
+            showSkippedItems: 'Overgeslagen items weergeven',
             emptyStateMessages: {
                 thumbsUpStarsTitle: 'Je bent klaar!',
                 thumbsUpStarsDescription: 'Duim omhoog voor jou, houd je klaar voor meer taken.',

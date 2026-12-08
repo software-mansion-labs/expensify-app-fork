@@ -11199,6 +11199,18 @@ const CONST = {
 
         // Cutoff for the "For You" new-vs-old segment: users whose free trial started on/after this date have the empty section hidden.
         FOR_YOU_NEW_USER_CUTOFF_DATE: '2026-06-26',
+
+        // The deck of the user's own expenses with violations they can fix. The report decks use the Spend search keys.
+        TODO_FIX_DECK: 'fix',
+
+        // How long a finished deck shows its "All set!" celebration before it collapses.
+        TODO_DECK_CELEBRATION_DURATION_MS: 1500,
+
+        // How far a card has to be dragged, as a share of its width, before letting go skips it or runs its action.
+        TODO_CARD_SWIPE_THRESHOLD: 0.35,
+
+        // A faster fling than this, in px per second, commits the swipe even when the card hasn't been dragged far.
+        TODO_CARD_SWIPE_VELOCITY_THRESHOLD: 800,
     },
 
     INSIGHTS: {

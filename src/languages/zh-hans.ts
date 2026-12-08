@@ -1111,6 +1111,10 @@ const translations: TranslationDeepObject<typeof en> = {
                 other: `导出 ${count} 份报表`,
             }),
             begin: '开始',
+            fix: '修复',
+            skipForNow: '暂时跳过',
+            allSet: '全部完成！',
+            showSkippedItems: '显示已跳过的项目',
             emptyStateMessages: {
                 thumbsUpStarsTitle: '你已完成！',
                 thumbsUpStarsDescription: '为你点赞，请留意更多任务。',

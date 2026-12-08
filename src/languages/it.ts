@@ -1147,6 +1147,10 @@ const translations: TranslationDeepObject<typeof en> = {
                 other: `Esporta ${count} report`,
             }),
             begin: 'Inizia',
+            fix: 'Correggi',
+            skipForNow: 'Salta per ora',
+            allSet: 'Tutto pronto!',
+            showSkippedItems: 'Mostra elementi saltati',
             emptyStateMessages: {
                 thumbsUpStarsTitle: 'Hai finito!',
                 thumbsUpStarsDescription: 'Pollice in su per te, resta in attesa di altre attività.',

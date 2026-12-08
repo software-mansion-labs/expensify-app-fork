@@ -89,4 +89,4 @@ function useTodoCounts(enabled = true, shouldExcludeEmptySubmitReports = false):
 }
 
 export default useTodoCounts;
-export type {TodoCounts};
+export type {TodoCounts, TodoReportIDs};
