@@ -7,6 +7,7 @@ import Log from '@libs/Log';
 import type {AuthenticationChallenge, RegistrationChallenge} from '@libs/MultifactorAuthentication/shared/challengeTypes';
 import {isAuthenticationChallenge, isRegistrationChallenge, parseHttpResponse} from '@libs/MultifactorAuthentication/shared/helpers';
 import type {MultifactorAuthenticationActionParams, MultifactorAuthenticationReason} from '@libs/MultifactorAuthentication/shared/types';
+import {getIsOffline, subscribe as subscribeToNetworkState} from '@libs/NetworkState';
 
 import CONST from '@src/CONST';
 import ONYXKEYS from '@src/ONYXKEYS';
@@ -395,7 +396,7 @@ async function authorizeTransaction({transactionID, signedChallenge, authenticat
     }
 }
 
-async function denyTransaction({transactionID}: DenyTransactionParams) {
+async function sendDenyTransaction({transactionID}: DenyTransactionParams) {
     try {
         const response = await makeRequestWithSideEffects(
             SIDE_EFFECT_REQUEST_COMMANDS.DENY_TRANSACTION,
@@ -420,23 +421,74 @@ async function denyTransaction({transactionID}: DenyTransactionParams) {
     }
 }
 
-/** Attempt to deny the transaction without handling errors or waiting for a response. We use this to clean up after something unexpected happened trying to authorize or deny a challenge */
+/** Resolves with whether the device is online before `deadline` (a timestamp), waiting for it until then. */
+function waitUntilOnline(deadline: number): Promise<boolean> {
+    const isBeforeDeadline = () => Date.now() < deadline;
+    if (!isBeforeDeadline()) {
+        return Promise.resolve(false);
+    }
+    if (!getIsOffline()) {
+        return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+        let timeoutID: ReturnType<typeof setTimeout> | undefined;
+        const unsubscribe = subscribeToNetworkState(() => {
+            if (getIsOffline()) {
+                return;
+            }
+            clearTimeout(timeoutID);
+            unsubscribe();
+            // A timer doesn't run while the app is suspended, so the network can be the first to report back after the deadline.
+            resolve(isBeforeDeadline());
+        });
+        timeoutID = setTimeout(() => {
+            unsubscribe();
+            resolve(false);
+        }, deadline - Date.now());
+    });
+}
+
+/**
+ * Forgets that this device decided on the transaction, after the decision's answer was lost. The 3DS navigation hook
+ * then asks the server again and brings the Review back only while the transaction is still pending.
+ */
+function forgetLocallyProcessed3DSTransactionReview(transactionID: string) {
+    cleanUpLocallyProcessed3DSTransactionReviews([transactionID]);
+}
+
+/**
+ * A deny needs no challenge and a repeated one answers "already denied", so a deny whose answer was lost is sent once
+ * more when the device is online. Only within `DENY_RESEND_WINDOW_MS` of the first one though, so no deny goes out long
+ * after the user asked for it, when they may have decided again. When no answer arrives, the Review can come back while
+ * the transaction is pending. The Review page denies outside the MFA flow, so the re-send lives here and not in the machine.
+ */
+async function denyTransaction({transactionID}: DenyTransactionParams) {
+    const resendDeadline = Date.now() + CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS;
+    const result = await sendDenyTransaction({transactionID});
+    if (result.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
+        return result;
+    }
+    const canResend = await waitUntilOnline(resendDeadline);
+    Log.info(`[MFA] Deny answer lost, ${canResend ? 're-sending it' : 'too late to re-send it'}`, false, {transactionID});
+    const finalResult = canResend ? await sendDenyTransaction({transactionID}) : result;
+    if (finalResult.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
+        forgetLocallyProcessed3DSTransactionReview(transactionID);
+    }
+    return finalResult;
+}
+
+/**
+ * Sends a deny without making the caller wait for its answer. We use this to clean up after something unexpected
+ * happened trying to authorize or deny a challenge. When the answer is lost, the Review can come back while the
+ * transaction is pending.
+ */
 async function fireAndForgetDenyTransaction({transactionID}: DenyTransactionParams) {
-    makeRequestWithSideEffects(
-        SIDE_EFFECT_REQUEST_COMMANDS.DENY_TRANSACTION,
-        {transactionID},
-        {
-            optimisticData: [
-                {
-                    key: ONYXKEYS.LOCALLY_PROCESSED_3DS_TRANSACTION_REVIEWS,
-                    onyxMethod: Onyx.METHOD.MERGE,
-                    value: {
-                        [transactionID]: CONST.MULTIFACTOR_AUTHENTICATION.LOCALLY_PROCESSED_TRANSACTION_ACTION.DENY,
-                    },
-                },
-            ],
-        },
-    );
+    sendDenyTransaction({transactionID}).then((result) => {
+        if (result.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
+            return;
+        }
+        forgetLocallyProcessed3DSTransactionReview(transactionID);
+    });
 }
 
 /** Asks the server whether the transaction still awaits fraud review. The response also refreshes the queue in Onyx */
@@ -529,6 +581,7 @@ export {
     denyTransaction,
     authorizeTransaction,
     fireAndForgetDenyTransaction,
+    forgetLocallyProcessed3DSTransactionReview,
     isTransactionStillPendingFraudReview,
     confirmRecognizedTransaction,
     reportFraudulentTransaction,

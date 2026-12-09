@@ -442,6 +442,25 @@ const SHARED_VALUES = {
      */
     RETRY_DELAY_MS: 2 * 1000,
 
+    /**
+     * How long the scenario action waits for its answer before the flow treats it as lost. The server checks a
+     * challenge when the request arrives and removes it when the command ends, so a re-send that arrives while the
+     * first copy still runs isn't refused and runs next to it. Waiting this long keeps that rare.
+     */
+    REQUEST_TIMEOUT_MS: 30 * 1000,
+
+    /**
+     * How long after a deny was first sent it can still be sent again when its answer was lost. Later the user may have
+     * decided again. Stays within `CANCEL_TIMEOUT_MS`, so no re-send starts after the flow stopped waiting for the deny.
+     */
+    DENY_RESEND_WINDOW_MS: 30 * 1000,
+
+    /** Why the flow re-sent a scenario action, reported with the flow outcome. */
+    RESEND_REASON: {
+        NO_RESPONSE: 'noResponse',
+        TIMEOUT: 'timeout',
+    },
+
     /** Stable testIDs shared between MFA views and tests. */
     TEST_ID: {
         INITIAL_SCREEN: 'MultifactorAuthenticationInitialScreen',
