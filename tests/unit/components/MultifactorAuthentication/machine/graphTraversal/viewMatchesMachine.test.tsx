@@ -215,7 +215,7 @@ function createMfaEventExecutors(executeScenario: ExecuteScenario) {
             fireEvent.press(screen.queryByTestId(TEST_ID.UNCONFIRMED_CLOSE_BUTTON) ?? screen.getByTestId(TEST_ID.MODAL_BACKDROP));
             await waitForBatchedUpdatesWithAct();
         },
-        RETRY_WITH_NEW_CHALLENGE: async () => {
+        RETRY_UNCONFIRMED: async () => {
             fireEvent.press(screen.getByTestId(TEST_ID.UNCONFIRMED_RETRY_BUTTON));
             await waitForBatchedUpdatesWithAct();
         },
@@ -375,7 +375,7 @@ const testConfig = {
                 expect(screen.getByText(translateLocal('multifactorAuthentication.verifyYourself.biometrics'))).toBeOnTheScreen();
             }
         },
-        // The test scenario is idempotent, so the screen offers trying again next to Close.
+        // Without a confirmed cancel the screen offers trying again next to Close.
         [`${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.PROMPT}.${MFA_STATE.AUTHORIZING}.${MFA_STATE.DECISION_UNCONFIRMED}`]: () => {
             expect(screen.getByTestId(TEST_ID.UNCONFIRMED_SCREEN)).toBeOnTheScreen();
             expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.title'))).toBeOnTheScreen();

@@ -110,8 +110,6 @@ export default {
     // Allowed methods are hardcoded here. useNavigateToForcedTransactionReview also gates the 3DS review on them.
     allowedAuthenticationMethods: [CONST.MULTIFACTOR_AUTHENTICATION.TYPE.BIOMETRICS_HSM, CONST.MULTIFACTOR_AUTHENTICATION.TYPE.PASSKEYS],
     action: authorizeTransaction,
-    // A repeated approve answers "already approved" or "already denied".
-    idempotent: true,
     unconfirmedCopy: {
         title: 'multifactorAuthentication.unconfirmed.decision.title',
         retrySubtitle: 'multifactorAuthentication.unconfirmed.decision.retrySubtitle',

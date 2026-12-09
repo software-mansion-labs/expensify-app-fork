@@ -1,4 +1,4 @@
-import {authorizeTransaction, changePINForCard, confirmRecognizedTransaction, troubleshootMultifactorAuthentication} from '@userActions/MultifactorAuthentication';
+import {authorizeTransaction, changePINForCard, confirmRecognizedTransaction, revealPINForCard, troubleshootMultifactorAuthentication} from '@userActions/MultifactorAuthentication';
 
 import CONST from '@src/CONST';
 
@@ -46,16 +46,39 @@ describe('MFA scenario action request errors', () => {
             expect(result.httpStatusCode).toBe(0);
         });
 
-        it('reports a used challenge when the server refuses it', async () => {
-            // Given the server no longer knows the signed challenge, e.g. because an earlier copy of the request used it
+        it('reports a refused challenge when the server does not know it', async () => {
+            // Given the server doesn't know the signed challenge, e.g. because it expired before any copy of the request arrived
             global.fetch = jest.fn().mockResolvedValue({ok: true, json: () => Promise.resolve({jsonCode: 401, message: '401 Authentication required'})});
 
             // When the scenario action runs
             const result = await run();
 
-            // Then the machine can tell a re-sent request was refused because the first copy reached the server
+            // Then the machine can tell the request was refused rather than lost
             expect(result.httpStatusCode).toBe(401);
             expect(result.reason).toBe(REASON.CLIENT_ERRORS.AUTHENTICATION_REQUIRED);
         });
+
+        it("passes on the first copy's result when the server replays it", async () => {
+            // Given an earlier copy of the request already ran, so the server repeats its result
+            global.fetch = jest.fn().mockResolvedValue({ok: true, json: () => Promise.resolve({jsonCode: 200, isReplayedResponse: true})});
+
+            // When the scenario action runs
+            const result = await run();
+
+            // Then it succeeds like the first copy did
+            expect(result.httpStatusCode).toBe(200);
+        });
+    });
+
+    it('fails a reveal whose replayed result carries no PIN', async () => {
+        // Given an earlier copy of the reveal already ran, and the server repeats its result without the PIN
+        global.fetch = jest.fn().mockResolvedValue({ok: true, json: () => Promise.resolve({jsonCode: 200, isReplayedResponse: true})});
+
+        // When the reveal runs
+        const result = await revealPINForCard({...SIGNED, cardID: '1'});
+
+        // Then it fails instead of showing an empty PIN
+        expect(result.httpStatusCode).toBe(0);
+        expect(result.reason).toBe(REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE);
     });
 });
