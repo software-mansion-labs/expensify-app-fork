@@ -465,6 +465,18 @@ const SHARED_VALUES = {
      */
     DENY_REQUEST_TIMEOUT_MS: 15 * 1000,
 
+    /** How a flow ended, reported with its outcome. */
+    FLOW_EXIT: {
+        /** The flow reached its outcome, successful or not. */
+        OUTCOME: 'outcome',
+        /** The user left offline, which closes the modal without an outcome. */
+        CANCELLED_OFFLINE: 'cancelledOffline',
+        /** Another account became active, so the flow was closed. */
+        ACCOUNT_CHANGED: 'accountChanged',
+        /** The MFA provider unmounted while the flow was running, e.g. on sign-out. */
+        STOPPED: 'stopped',
+    },
+
     /** Why the flow re-sent a scenario action, reported with the flow outcome. */
     RESEND_REASON: {
         NO_RESPONSE: 'noResponse',

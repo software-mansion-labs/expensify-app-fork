@@ -279,7 +279,7 @@ describe('MFA validate code and registration decision', () => {
         const result = actor.getSnapshot();
         expect(result.matches({[MFA_STATE.OPEN]: {[MFA_STATE.FLOW]: {[MFA_STATE.OUTCOME]: MFA_STATE.FAILURE}}})).toBe(true);
         expect(result.context.error?.reason).toBe(REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION);
-        expect(result.context.error?.message).toContain('Registration state check threw: Keystore read failed');
+        expect(result.context.error?.message).toContain('Registration state check threw: Error');
 
         actor.stop();
     });

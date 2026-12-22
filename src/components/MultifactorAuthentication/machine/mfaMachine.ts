@@ -448,7 +448,7 @@ const MFAMachine = setup({
                         ],
                         // Every cancel that doesn't ask first. The dialog region only opens the dialog.
                         REQUEST_CANCEL: [
-                            // Ends the flow without the scenario's cancel logic. The callback and telemetry still run with UNCONFIRMED.
+                            // Ends the flow without the scenario's cancel logic. The callback still runs with UNCONFIRMED.
                             {guard: 'closesUnconfirmed', target: OUTCOME_TARGET, actions: 'markUnconfirmed'},
                             {guard: 'canCancelOffline', target: CLOSING_TARGET, actions: 'addOfflineCancelBreadcrumb'},
                         ],
@@ -923,26 +923,15 @@ const MFAMachine = setup({
                                         id: 'finalizeOutcome',
                                         src: 'finalizeOutcome',
                                         input: ({context}) => {
-                                            if (context.accountID === undefined || context.scenario === undefined || context.scenarioName === undefined) {
-                                                throw new Error('MFA account and scenario must be initialized before finalizing the outcome');
+                                            if (context.scenario === undefined) {
+                                                throw new Error('MFA scenario must be initialized before finalizing the outcome');
                                             }
                                             return {
                                                 callback: context.scenario.callback,
                                                 payload: context.payload,
-                                                accountID: context.accountID,
-                                                scenarioName: context.scenarioName,
                                                 scenarioResponse: context.scenarioResponse,
                                                 error: context.error,
-                                                authenticationMethod: context.authenticationMethod,
-                                                isRegistrationComplete: context.isRegistrationComplete,
-                                                softPromptApproved: context.softPromptApproved,
-                                                registrationStateAtStart: context.registrationStateAtStart,
                                                 isCancelConfirmed: context.isCancelConfirmed,
-                                                recoveryAttempts: context.recoveryAttempts,
-                                                recoveredFrom: context.recoveredFrom,
-                                                challengeRetries: context.challengeRetries,
-                                                resendReasons: context.resendReasons,
-                                                userRetries: context.userRetries,
                                             };
                                         },
                                         onDone: [
@@ -957,10 +946,9 @@ const MFAMachine = setup({
                                             {guard: 'hasError', target: MFA_STATE.FAILURE},
                                             {target: MFA_STATE.SUCCESS},
                                         ],
-                                        // Neither the scenario callback nor the end-of-flow telemetry rejects the actor
-                                        // (both are contained there), so reaching here means something else in the actor
-                                        // threw unexpectedly. Route on the error state already known before this actor
-                                        // ran, rather than re-running the callback.
+                                        // The scenario callback can't reject the actor (it is contained there), so reaching here
+                                        // means something else in the actor threw unexpectedly. Route on the error state already
+                                        // known before this actor ran, rather than re-running the callback.
                                         onError: [
                                             {guard: 'isModalHiddenOnSuccess', target: CLOSING_TARGET},
                                             {guard: 'isUnconfirmed', target: CLOSING_TARGET},

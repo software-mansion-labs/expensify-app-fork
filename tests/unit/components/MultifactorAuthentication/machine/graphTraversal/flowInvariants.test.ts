@@ -1,17 +1,15 @@
 import type {MfaMachineEvent} from '@components/MultifactorAuthentication/machine/machineEvents';
 import createActors from '@components/MultifactorAuthentication/machine/mfaActors';
-import type mfaMachine from '@components/MultifactorAuthentication/machine/mfaMachine';
+import createFlowRecorder from '@components/MultifactorAuthentication/observability/createFlowRecorder';
 
 import CONST from '@src/CONST';
 
 import type * as SentryModule from '@sentry/react-native';
-import type {InspectionEvent, SnapshotFrom, StateValue} from 'xstate';
 
 import {inspect as formatValue} from 'node:util';
 import {getDrivingJourneyPaths, getMfaShortestPaths} from 'tests/utils/mfa/flowPaths';
 import replayFlowPath from 'tests/utils/mfa/replayFlowPath';
 import waitForBatchedUpdates from 'tests/utils/waitForBatchedUpdates';
-import {matchesState} from 'xstate';
 
 jest.mock('@sentry/react-native', () => ({
     ...jest.requireActual<typeof SentryModule>('@sentry/react-native'),
@@ -26,91 +24,21 @@ jest.mock('@components/MultifactorAuthentication/biometrics/captureRegistrationS
 }));
 
 const {addBreadcrumb: mockAddBreadcrumb, captureMessage: mockCaptureMessage} = jest.requireMock<{addBreadcrumb: jest.Mock; captureMessage: jest.Mock}>('@sentry/react-native');
-const mockLog = jest.requireMock<{default: Record<'info' | 'warn' | 'hmmm' | 'alert', jest.Mock>}>('@libs/Log').default;
+const mockLog = jest.requireMock<{default: Record<'info' | 'warn' | 'hmmm' | 'alert', jest.Mock<void, [message: string, ...parameters: unknown[]]>>}>('@libs/Log').default;
 
 const MFA_STATE = CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE;
-const FINALIZING_OUTCOME = `${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.OUTCOME}.${MFA_STATE.FINALIZING_OUTCOME}`;
-const OFFLINE = `${MFA_STATE.OPEN}.${MFA_STATE.NETWORK}.${MFA_STATE.OFFLINE}`;
-
-const OUTCOME_ENDING = 'outcome';
-
-/** The only ways a flow ends today without an outcome being reported for it. Any other one is a new gap in the telemetry. */
-const KNOWN_ENDING_WITHOUT_OUTCOME = {
-    OFFLINE_CANCEL: 'canceled offline',
-    CONFIRMED_OFFLINE_CANCEL: 'cancel confirmed offline',
-    CLOSED_BY_APP: 'closed by the app',
-    STOPPED: 'actor stopped',
-} as const;
-
 const ALL_PATHS = [...getMfaShortestPaths(), ...getDrivingJourneyPaths().flatMap((journey) => journey.paths)];
 
 type ReplayedActor = ReturnType<typeof replayFlowPath>;
-
-function getEndingWithoutOutcome(eventType: string, isStopped: boolean, wasOffline: boolean): string {
-    if (isStopped) {
-        return KNOWN_ENDING_WITHOUT_OUTCOME.STOPPED;
-    }
-    if (eventType === 'CLOSE_MODAL') {
-        return KNOWN_ENDING_WITHOUT_OUTCOME.CLOSED_BY_APP;
-    }
-    if (eventType === 'REQUEST_CANCEL' && wasOffline) {
-        return KNOWN_ENDING_WITHOUT_OUTCOME.OFFLINE_CANCEL;
-    }
-    if (eventType === 'CONFIRM_CANCEL' && wasOffline) {
-        return KNOWN_ENDING_WITHOUT_OUTCOME.CONFIRMED_OFFLINE_CANCEL;
-    }
-    return `unknown ending on ${eventType}`;
-}
-
-/** Records how each flow that starts on the observed actor ends. A correct flow has exactly one ending. */
-function createEndingsObserver() {
-    const flows: string[][] = [];
-    let currentFlow: string[] | undefined;
-    let previousValue: StateValue = MFA_STATE.CLOSED;
-
-    const observe = (inspectionEvent: InspectionEvent) => {
-        if (inspectionEvent.type !== '@xstate.snapshot' || inspectionEvent.actorRef.sessionId !== inspectionEvent.rootId) {
-            return;
-        }
-        // `inspect` types every snapshot as unknown, and the check above leaves only the root actor's.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
-        const {value, status} = inspectionEvent.snapshot as SnapshotFrom<typeof mfaMachine>;
-        const isOpen = matchesState(MFA_STATE.OPEN, value);
-        const isStopped = status !== 'active';
-
-        if (isOpen && !matchesState(MFA_STATE.OPEN, previousValue)) {
-            currentFlow = [];
-            flows.push(currentFlow);
-        }
-        if (matchesState(FINALIZING_OUTCOME, value) && !matchesState(FINALIZING_OUTCOME, previousValue)) {
-            currentFlow?.push(OUTCOME_ENDING);
-        }
-        if (currentFlow && (isStopped || !isOpen)) {
-            if (currentFlow.length === 0) {
-                currentFlow.push(getEndingWithoutOutcome(inspectionEvent.event.type, isStopped, matchesState(OFFLINE, previousValue)));
-            }
-            currentFlow = undefined;
-        }
-        previousValue = value;
-    };
-
-    return {observe, flows};
-}
 
 const INTERRUPTIONS = [
     {description: 'the app closes the modal', endFlow: (actor: ReplayedActor) => actor.send({type: 'CLOSE_MODAL'})},
     {description: 'the actor stops', endFlow: (actor: ReplayedActor) => actor.stop()},
 ];
 
-/** Replays every path, interrupts it where it ends, and returns the endings of each flow it started. */
-function getFlowEndings(endFlow: (actor: ReplayedActor) => unknown): string[][] {
-    return ALL_PATHS.flatMap((path) => {
-        const {observe, flows} = createEndingsObserver();
-        const actor = replayFlowPath(path, {inspect: observe});
-        endFlow(actor);
-        actor.stop();
-        return flows;
-    });
+/** How many log lines so far report the start or the outcome of a flow. */
+function countLogLines(pattern: RegExp): number {
+    return [...mockLog.info.mock.calls, ...mockLog.warn.mock.calls].filter(([message]) => pattern.test(message)).length;
 }
 
 /** Marks every secret the tests put in a flow, so one search finds any of them in whatever was reported. */
@@ -180,26 +108,29 @@ describe('MFA flow telemetry invariants', () => {
         jest.clearAllMocks();
     });
 
-    it.each(INTERRUPTIONS)('gives every started flow exactly one ending when $description', ({endFlow}) => {
+    it.each(INTERRUPTIONS)('reports one start and one outcome for every flow when $description', async ({endFlow}) => {
         // Given every path through the machine, since a flow can be interrupted at any of its steps
-        // When each flow is cut short where its path leaves it
-        const endings = getFlowEndings(endFlow);
+        const wrongPaths: string[] = [];
+        for (const path of ALL_PATHS) {
+            jest.clearAllMocks();
+            const acceptedInits = path.steps.filter(({event}, index) => event.type === 'INIT' && path.steps.at(index - 1)?.state.value === MFA_STATE.CLOSED).length;
 
-        // Then each flow reported one outcome or left through a known gap, because a start without an ending looks like a crash
-        const allowedEndings = new Set<string>([OUTCOME_ENDING, ...Object.values(KNOWN_ENDING_WITHOUT_OUTCOME)]);
-        expect(endings.length).toBeGreaterThan(0);
-        expect(endings.filter((flowEndings) => flowEndings.length !== 1 || !flowEndings.every((ending) => allowedEndings.has(ending)))).toEqual([]);
-    });
+            // When the flow is cut short where its path leaves it
+            const actor = replayFlowPath(path, {inspect: createFlowRecorder()});
+            endFlow(actor);
+            actor.stop();
+            await waitForBatchedUpdates();
 
-    it('still needs every known ending without an outcome', () => {
-        // Given the endings that are allowed to go unreported today
-        const knownEndings = Object.values(KNOWN_ENDING_WITHOUT_OUTCOME);
+            const starts = countLogLines(/^\[MFA\] Flow started$/);
+            const outcomes = countLogLines(/^\[MFA\] MFA Flow (Success|Error)/);
+            if (starts !== acceptedInits || outcomes !== acceptedInits) {
+                wrongPaths.push(`${path.steps.map(({event}) => event.type).join(', ')}: ${acceptedInits} flows, ${starts} starts, ${outcomes} outcomes`);
+            }
+        }
 
-        // When every path is interrupted in every way
-        const seenEndings = new Set(INTERRUPTIONS.flatMap(({endFlow}) => getFlowEndings(endFlow)).flat());
-
-        // Then each of them still happens, because a gap that was closed must not stay allowed
-        expect(knownEndings.filter((ending) => !seenEndings.has(ending))).toEqual([]);
+        // Then each flow left exactly one start and one outcome in the logs, because a start without an outcome looks like a crash
+        expect(ALL_PATHS.length).toBeGreaterThan(0);
+        expect(wrongPaths).toEqual([]);
     });
 
     it('never reports a secret the flow carries', async () => {
@@ -213,9 +144,9 @@ describe('MFA flow telemetry invariants', () => {
             return eventWithSecrets;
         };
 
-        // When the flows run with the real finalize actor, which reports their outcomes
+        // When the flows run with the real recorder and the real finalize actor, which runs the scenario's callback
         const {finalizeOutcome} = createActors();
-        const actors = ALL_PATHS.map((path) => replayFlowPath(path, {finalizeOutcome, mapEvent}));
+        const actors = ALL_PATHS.map((path) => replayFlowPath(path, {inspect: createFlowRecorder(), finalizeOutcome, mapEvent}));
         await waitForBatchedUpdates();
         for (const actor of actors) {
             actor.stop();

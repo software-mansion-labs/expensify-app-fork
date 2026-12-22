@@ -2,9 +2,8 @@ import captureRegistrationState from '@components/MultifactorAuthentication/biom
 import checkDeviceEligibility from '@components/MultifactorAuthentication/biometrics/checkDeviceEligibility';
 import {authorize, createCredential, deleteLocalCredentials} from '@components/MultifactorAuthentication/biometrics/operations';
 import addMFABreadcrumb from '@components/MultifactorAuthentication/observability/breadcrumbs';
-import trackMFAFlowOutcome from '@components/MultifactorAuthentication/observability/trackMFAFlowOutcome';
 
-import {getErrorMessage} from '@libs/ErrorUtils';
+import {getErrorNameAndCode} from '@libs/ErrorUtils';
 import {isHttpSuccess} from '@libs/MultifactorAuthentication/shared/helpers';
 import type {MFAResult} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import {createCanceledMFAResult, createLocalMFAError, createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
@@ -48,7 +47,7 @@ const validateDevice = fromPromise<MFAResult, ValidateDeviceInput>(({input}) => 
 /**
  * Loads the account-scoped signals the machine needs to choose registration or authorization.
  * Keeping this read inside the actor makes INIT independent of Onyx and lets cancellation tear down
- * the temporary connection. It is the same snapshot the provider and the finalize-outcome actor take
+ * the temporary connection. It is the same snapshot the provider and the flow recorder take
  * at their flow boundaries, read through the one shared helper so the three cannot drift.
  */
 const loadRegistrationState = fromPromise<LoadRegistrationStateOutput, LoadRegistrationStateInput>(({input, signal}) => captureRegistrationState(input.accountID, signal));
@@ -147,11 +146,9 @@ const executeScenarioActionActor = fromPromise<ExecuteScenarioActionOutput, Exec
 });
 
 /**
- * Runs the scenario's callback, then fires the end-of-flow telemetry without awaiting it, so the
- * outcome screen never waits on the end-state read. The callback is arbitrary scenario code (it fires
- * backend side effects, e.g. `AuthorizeTransaction`'s fire-and-forget deny), so a throw there falls
- * back to showing the outcome screen rather than stranding the modal. The telemetry swallows its own
- * failures because by then the callback has already stored secrets or navigated.
+ * Runs the scenario's callback. The callback is arbitrary scenario code (it fires backend side effects, e.g.
+ * `AuthorizeTransaction`'s fire-and-forget deny), so a throw there falls back to showing the outcome screen
+ * rather than stranding the modal.
  *
  * The input below is also what the dev-only XState inspector serializes, and that masking is by key
  * name: `maskSensitive.ts` redacts the whole subtree under any key in its `SENSITIVE_KEYS` set, which
@@ -173,7 +170,7 @@ const finalizeOutcomeActor = fromPromise<FinalizeOutcomeOutput, FinalizeOutcomeI
     try {
         callbackResponse = await input.callback(isSuccessful, callbackInput, input.payload);
     } catch (error) {
-        addMFABreadcrumb('Scenario callback threw', {message: getErrorMessage(error)}, 'error');
+        addMFABreadcrumb('Scenario callback threw', getErrorNameAndCode(error), 'error');
         callbackResponse = CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN;
     }
 
@@ -184,33 +181,6 @@ const finalizeOutcomeActor = fromPromise<FinalizeOutcomeOutput, FinalizeOutcomeI
         reason: input.scenarioResponse?.reason ?? input.error?.reason,
         message: input.scenarioResponse?.message ?? input.error?.message,
     });
-
-    // Deliberately not passed the actor's `signal`: closing the modal while this actor runs stops
-    // it, and an aborted read would drop the outcome telemetry for exactly the flows where the user
-    // bailed at the very end.
-    captureRegistrationState(input.accountID)
-        .then((endState) =>
-            trackMFAFlowOutcome({
-                isSuccessful,
-                scenario: input.scenarioName,
-                scenarioResponse: input.scenarioResponse,
-                error: input.error,
-                authenticationMethod: input.authenticationMethod?.name,
-                isRegistrationComplete: input.isRegistrationComplete,
-                isAuthorizationComplete: input.scenarioResponse !== undefined,
-                softPromptApproved: input.softPromptApproved,
-                recoveryAttempts: input.recoveryAttempts,
-                recoveredFrom: input.recoveredFrom,
-                challengeRetries: input.challengeRetries,
-                resendReasons: input.resendReasons,
-                userRetries: input.userRetries,
-                startState: input.registrationStateAtStart ?? endState,
-                endState,
-            }),
-        )
-        .catch((error: unknown) => {
-            addMFABreadcrumb('Flow outcome telemetry failed', {message: getErrorMessage(error)}, 'error');
-        });
 
     return {callbackResponse};
 });

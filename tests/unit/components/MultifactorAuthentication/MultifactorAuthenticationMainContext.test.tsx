@@ -5,6 +5,8 @@ import type {MFARegistrationStateSnapshot} from '@components/MultifactorAuthenti
 import type {AuthorizeOperationResult, CreateCredentialResult} from '@components/MultifactorAuthentication/biometrics/shared/types';
 import {MultifactorAuthenticationContextProviders, useMultifactorAuthentication} from '@components/MultifactorAuthentication/Context';
 import {useMultifactorAuthenticationInternal} from '@components/MultifactorAuthentication/Context/MultifactorAuthenticationInternalApiContext';
+import trackMFAFlowOutcome from '@components/MultifactorAuthentication/observability/trackMFAFlowOutcome';
+import trackMFAFlowStart from '@components/MultifactorAuthentication/observability/trackMFAFlowStart';
 
 import {getPaymentMethods} from '@libs/actions/PaymentMethods';
 import {requestValidateCodeAction} from '@libs/actions/User';
@@ -29,6 +31,7 @@ import createMock from '../../../utils/createMock';
 
 const MFA_STATE = CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE;
 const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
+const FLOW_EXIT = CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT;
 
 const signedResult: AuthorizeOperationResult = {
     success: true,
@@ -38,7 +41,10 @@ const signedResult: AuthorizeOperationResult = {
 const ENROLLED: MFARegistrationStateSnapshot = {hasServerCredentials: true, hasLocalCredentials: true, hasEverAcceptedSoftPrompt: true};
 const FRESH_DEVICE: MFARegistrationStateSnapshot = {hasServerCredentials: false, hasLocalCredentials: false, hasEverAcceptedSoftPrompt: false};
 
+const FIRST_ACCOUNT_ID = 123;
+const SECOND_ACCOUNT_ID = 456;
 let mockIsOffline = false;
+let mockAccountID = 123;
 let mockRegistrationState = ENROLLED;
 type MockOperations = {
     deviceVerificationType: string;
@@ -76,8 +82,8 @@ jest.mock('@components/MultifactorAuthentication/biometrics/operations', () => {
 });
 const mockOperations = jest.requireMock<{mockState: MockOperations}>('@components/MultifactorAuthentication/biometrics/operations').mockState;
 jest.mock('@components/MultifactorAuthentication/biometrics/captureRegistrationState', () => ({__esModule: true, default: () => Promise.resolve(mockRegistrationState)}));
-jest.mock('@libs/MultifactorAuthentication/shared/readOnyxValueOnce', () => ({__esModule: true, default: () => Promise.resolve({accountID: 123})}));
-jest.mock('@hooks/useCurrentUserPersonalDetails', () => ({__esModule: true, default: () => ({accountID: 123})}));
+jest.mock('@libs/MultifactorAuthentication/shared/readOnyxValueOnce', () => ({__esModule: true, default: () => Promise.resolve({accountID: mockAccountID})}));
+jest.mock('@hooks/useCurrentUserPersonalDetails', () => ({__esModule: true, default: () => ({accountID: mockAccountID})}));
 jest.mock('@hooks/useNetwork', () => ({__esModule: true, default: () => ({isOffline: mockIsOffline})}));
 jest.mock('@libs/Wallet', () => ({handleAddCardToWallet: jest.fn(), isCardInWallet: jest.fn(() => Promise.resolve(true))}));
 jest.mock('@libs/API');
@@ -181,6 +187,7 @@ describe('Wallet MFA provider', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockIsOffline = false;
+        mockAccountID = FIRST_ACCOUNT_ID;
         setForceOffline(false);
         mockRegistrationState = ENROLLED;
         mockOperations.deviceVerificationType = 'BIOMETRICS_HSM';
@@ -541,7 +548,7 @@ describe('Wallet MFA provider', () => {
 
         // Then normal failure handling still completes the current flow.
         await waitFor(() => expect(internal.state.error?.reason).toBe(REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION));
-        expect(internal.state.error?.message).toContain('Transaction request failed');
+        expect(internal.state.error?.message).toBe('Scenario action threw: Error');
         expect(internal.state.scenarioResponse).toBeUndefined();
     });
 
@@ -604,5 +611,55 @@ describe('Wallet MFA provider', () => {
         expect(secondSignal).toBeDefined();
         expect(secondSignal).not.toBe(firstSignal);
         expect(secondSignal?.aborted).toBe(false);
+    });
+
+    it('starts and reports one flow when a scenario is launched twice in a row', async () => {
+        // Given a scenario button tapped twice before the first launch opened the modal
+        render(renderTree());
+
+        // When both launches finish reading the registration state
+        await act(async () => {
+            await Promise.all([
+                external.executeScenario(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.ADD_TO_DIGITAL_WALLET, payload),
+                external.executeScenario(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.ADD_TO_DIGITAL_WALLET, payload),
+            ]);
+        });
+
+        // Then the machine takes only the first, so telemetry gets one start and one outcome
+        await waitForFlowEnd();
+        await waitFor(() => expect(trackMFAFlowOutcome).toHaveBeenCalledTimes(1));
+        expect(trackMFAFlowStart).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the flow and reports it when the account changes', async () => {
+        // Given a flow waiting for the user to authenticate
+        mockOperations.authorize.mockImplementation(() => new Promise<AuthorizeOperationResult>(() => {}));
+        const view = render(renderTree());
+        await startTransactionScenario();
+        await waitFor(() => expect(mockOperations.authorize).toHaveBeenCalledTimes(1));
+
+        // When another account becomes active
+        mockAccountID = SECOND_ACCOUNT_ID;
+        view.rerender(renderTree());
+
+        // Then the flow of the first account closes and says why, so its start isn't left without an outcome
+        await waitForFlowEnd();
+        expect(trackMFAFlowOutcome).toHaveBeenCalledTimes(1);
+        expect(trackMFAFlowOutcome).toHaveBeenCalledWith(expect.objectContaining({exit: FLOW_EXIT.ACCOUNT_CHANGED}));
+    });
+
+    it('reports a flow that is cut off by the provider unmounting, e.g. on sign-out', async () => {
+        // Given a flow waiting for the user to authenticate
+        mockOperations.authorize.mockImplementation(() => new Promise<AuthorizeOperationResult>(() => {}));
+        const view = render(renderTree());
+        await startTransactionScenario();
+        await waitFor(() => expect(mockOperations.authorize).toHaveBeenCalledTimes(1));
+
+        // When the provider goes away
+        view.unmount();
+
+        // Then the outcome says the flow was stopped
+        await waitFor(() => expect(trackMFAFlowOutcome).toHaveBeenCalledTimes(1));
+        expect(trackMFAFlowOutcome).toHaveBeenCalledWith(expect.objectContaining({exit: FLOW_EXIT.STOPPED}));
     });
 });

@@ -238,30 +238,16 @@ type ExecuteScenarioActionInput = {
 type ExecuteScenarioActionOutput = MFAResult<{scenarioResponse: MultifactorAuthenticationScenarioResponse}>;
 
 /**
- * Input the machine passes to the finalize-outcome actor: the scenario's own callback and payload, and
- * the raw flow results (`scenarioResponse`, `error`) plus every flag `trackMFAFlowOutcome` reads. The
- * actor derives success, the callback input and `isAuthorizationComplete` from the raw results itself,
- * so there is exactly one place that interprets them. Named `payload` (not e.g. `scenarioPayload`) so
- * the dev-only XState inspector's name-based masking still covers it - see the inspector-safety note on
- * the finalize actor.
+ * Input the machine passes to the finalize-outcome actor: the scenario's own callback and payload, and the raw flow
+ * results the callback input is derived from. Named `payload` (not e.g. `scenarioPayload`) so the dev-only XState
+ * inspector's name-based masking still covers it - see the inspector-safety note on the finalize actor.
  */
 type FinalizeOutcomeInput = {
     callback: MultifactorAuthenticationScenarioCallback;
     payload: MultifactorAuthenticationScenarioAdditionalParams<MultifactorAuthenticationScenario> | undefined;
-    accountID: number;
-    scenarioName: MultifactorAuthenticationScenario;
     scenarioResponse: MultifactorAuthenticationScenarioResponse | undefined;
     error: MFAError | undefined;
-    authenticationMethod: AuthTypeInfo | undefined;
-    isRegistrationComplete: boolean;
-    softPromptApproved: boolean;
-    registrationStateAtStart: MFARegistrationStateSnapshot | undefined;
     isCancelConfirmed: boolean;
-    recoveryAttempts: number;
-    recoveredFrom: RecoveredFrom | undefined;
-    challengeRetries: number;
-    resendReasons: ResendReason[];
-    userRetries: number;
 };
 
 /**

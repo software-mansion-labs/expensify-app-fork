@@ -18,14 +18,7 @@ import CONST from '@src/CONST';
 import type {ActorLogic, InputFrom, SnapshotFrom} from 'xstate';
 
 import {createActorAtState, createFlowContext, sendFinalizeOutcomeDone} from 'tests/utils/mfa/flowActors';
-import createInitEvent, {
-    MFA_TEST_ACCOUNT_ID,
-    MFA_TEST_AUTH_METHOD,
-    MFA_TEST_FINALIZE_OUTCOME_SHOW_SCREEN,
-    MFA_TEST_REGISTRATION_STATE_AT_START,
-    MFA_TEST_SCENARIO_RESPONSE,
-    MFA_TEST_SIGNED_CHALLENGE,
-} from 'tests/utils/mfa/flowFixtures';
+import createInitEvent, {MFA_TEST_AUTH_METHOD, MFA_TEST_FINALIZE_OUTCOME_SHOW_SCREEN, MFA_TEST_SCENARIO_RESPONSE, MFA_TEST_SIGNED_CHALLENGE} from 'tests/utils/mfa/flowFixtures';
 import {createActorDoneEvent} from 'tests/utils/mfa/flowPaths';
 import waitForBatchedUpdates from 'tests/utils/waitForBatchedUpdates';
 import {createActor, fromPromise} from 'xstate';
@@ -37,7 +30,6 @@ const CALLBACK_RESPONSE = CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE;
 const FINALIZING_OUTCOME_STATE = {[MFA_STATE.OPEN]: {[MFA_STATE.FLOW]: {[MFA_STATE.OUTCOME]: MFA_STATE.FINALIZING_OUTCOME}}};
 const AUTHORIZING_STATE = {[MFA_STATE.OPEN]: {[MFA_STATE.FLOW]: {[MFA_STATE.PROMPT]: {[MFA_STATE.AUTHORIZING]: MFA_STATE.SIGNING_CHALLENGE}}}};
 const CANCEL_CONFIRM_VISIBLE = {[MFA_STATE.CANCEL_CONFIRM]: MFA_STATE.CANCEL_CONFIRM_VISIBLE};
-const RECOVERED_FROM = {reason: REASON.CLIENT_ERRORS.REGISTRATION_REQUIRED, step: MFA_STATE.SIGNING_CHALLENGE};
 
 /**
  * `mfaMachine` only declares `MfaEvent`, so production code cannot send the events XState raises
@@ -84,15 +76,6 @@ describe('MFA outcome finalization', () => {
                     receivedInput = input;
                     return new Promise(() => {});
                 }),
-                {
-                    softPromptApproved: true,
-                    isRegistrationComplete: true,
-                    recoveryAttempts: 1,
-                    recoveredFrom: RECOVERED_FROM,
-                    challengeRetries: 1,
-                    resendReasons: [CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON.TIMEOUT],
-                    userRetries: 1,
-                },
             );
 
             sendAuthorizationSuccess(actor);
@@ -102,20 +85,9 @@ describe('MFA outcome finalization', () => {
             expect(receivedInput).toEqual({
                 callback: context.scenario?.callback,
                 payload: undefined,
-                accountID: MFA_TEST_ACCOUNT_ID,
-                scenarioName: context.scenarioName,
                 scenarioResponse: MFA_TEST_SCENARIO_RESPONSE,
                 error: undefined,
-                authenticationMethod: MFA_TEST_AUTH_METHOD,
-                isRegistrationComplete: true,
-                softPromptApproved: true,
-                registrationStateAtStart: MFA_TEST_REGISTRATION_STATE_AT_START,
                 isCancelConfirmed: false,
-                recoveryAttempts: 1,
-                recoveredFrom: RECOVERED_FROM,
-                challengeRetries: 1,
-                resendReasons: [CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON.TIMEOUT],
-                userRetries: 1,
             });
 
             actor.stop();
@@ -129,12 +101,11 @@ describe('MFA outcome finalization', () => {
                     receivedInput = input;
                     return new Promise(() => {});
                 }),
-                {recoveryAttempts: 1, recoveredFrom: RECOVERED_FROM},
             );
 
             actor.send(createActorDoneEvent('authorize', {success: false, error: failureError}));
 
-            expect(receivedInput).toMatchObject({error: failureError, scenarioResponse: undefined, authenticationMethod: undefined, recoveryAttempts: 1, recoveredFrom: RECOVERED_FROM});
+            expect(receivedInput).toMatchObject({error: failureError, scenarioResponse: undefined});
 
             actor.stop();
         });

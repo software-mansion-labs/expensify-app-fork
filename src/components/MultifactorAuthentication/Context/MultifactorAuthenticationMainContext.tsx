@@ -3,14 +3,12 @@ import {getScenarioConfig} from '@components/MultifactorAuthentication/config';
 import type {MultifactorAuthenticationScenario} from '@components/MultifactorAuthentication/config/types';
 import {MFAMachine, snapshotToState} from '@components/MultifactorAuthentication/machine';
 import addMFABreadcrumb from '@components/MultifactorAuthentication/observability/breadcrumbs';
-import trackMFAFlowStart from '@components/MultifactorAuthentication/observability/trackMFAFlowStart';
+import createFlowRecorder from '@components/MultifactorAuthentication/observability/createFlowRecorder';
 import useSyncMfaModalNavigatorWithHistory from '@components/MultifactorAuthentication/useSyncMfaModalNavigatorWithHistory';
 
 import useCurrentUserPersonalDetails from '@hooks/useCurrentUserPersonalDetails';
 import useInspectedMachine from '@hooks/useInspectedMachine';
-import useNetwork from '@hooks/useNetwork';
 
-import getPlatform from '@libs/getPlatform';
 import readOnyxValueOnce from '@libs/MultifactorAuthentication/shared/readOnyxValueOnce';
 
 import {createScenarioActionRunner} from '@userActions/MultifactorAuthentication/processing';
@@ -20,7 +18,7 @@ import ONYXKEYS from '@src/ONYXKEYS';
 
 import type {ReactNode} from 'react';
 
-import React, {useEffect} from 'react';
+import React, {useEffect, useState} from 'react';
 
 import type {MultifactorAuthenticationExecuteScenarioArgs, MultifactorAuthenticationExternalAPI} from './MultifactorAuthenticationExternalApiContext';
 import type {MultifactorAuthenticationInternalApi} from './MultifactorAuthenticationInternalApiContext';
@@ -36,10 +34,8 @@ type MultifactorAuthenticationContextProviderProps = {
 
 function MultifactorAuthenticationContextProvider({children}: MultifactorAuthenticationContextProviderProps) {
     const {accountID} = useCurrentUserPersonalDetails();
-    const {isOffline} = useNetwork();
-    const platform = getPlatform();
-
-    const [snapshot, send] = useInspectedMachine(MFAMachine);
+    const [flowRecorder] = useState(createFlowRecorder);
+    const [snapshot, send] = useInspectedMachine(MFAMachine, {inspect: flowRecorder});
     const state = snapshotToState(snapshot);
 
     useEffect(() => {
@@ -47,19 +43,18 @@ function MultifactorAuthenticationContextProvider({children}: MultifactorAuthent
             return;
         }
 
-        addMFABreadcrumb('Flow canceled: account changed', {flowAccountID: state.accountID, currentAccountID: accountID}, 'warning');
         send({type: 'CLOSE_MODAL'});
     }, [accountID, send, state.accountID, state.modalState]);
 
     /**
-     * Initiates a multifactor authentication scenario: captures start-of-flow telemetry, then sends
-     * INIT. The machine takes over from there - the Provider holds no flow logic.
+     * Initiates a multifactor authentication scenario: reads the registration state the flow starts from, then
+     * sends INIT. The machine takes over from there - the Provider holds no flow logic.
      */
     const executeScenario = async <T extends MultifactorAuthenticationScenario>(scenarioName: T, ...args: MultifactorAuthenticationExecuteScenarioArgs<T>): Promise<void> => {
         const [params] = args;
 
         // Perf short-circuit: while the modal is open or closing the machine drops INIT, so skip the
-        // redundant captureRegistrationState() native call + breadcrumb on the happy path.
+        // redundant captureRegistrationState() native call on the happy path.
         if (state.modalState !== MFA_STATE.CLOSED) {
             return;
         }
@@ -82,16 +77,6 @@ function MultifactorAuthenticationContextProvider({children}: MultifactorAuthent
             addMFABreadcrumb('Flow rejected: account changed during initialization', {scenario: scenarioName, flowAccountID, currentAccountID}, 'warning');
             return;
         }
-
-        addMFABreadcrumb('Flow started', {
-            scenario: scenarioName,
-            hasPayload: params !== undefined && Object.keys(params).length > 0,
-            platform,
-            isOffline,
-            serverHasAnyCredentials: startRegistrationState.hasServerCredentials,
-            hasEverAcceptedSoftPrompt: startRegistrationState.hasEverAcceptedSoftPrompt,
-        });
-        trackMFAFlowStart({scenario: scenarioName, isOffline, registrationState: startRegistrationState});
 
         const scenario = getScenarioConfig(scenarioName);
         const runScenarioAction = createScenarioActionRunner(scenarioName, scenario.action, params);

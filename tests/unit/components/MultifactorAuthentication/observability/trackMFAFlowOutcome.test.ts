@@ -26,6 +26,7 @@ const {info: mockLogInfo, warn: mockLogWarn} = jest.requireMock<{default: {info:
 ).default;
 
 const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
+const FLOW_EXIT = CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT;
 const RESEND_REASON = CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON;
 const REGISTRATION_STATE: MFARegistrationStateSnapshot = {hasServerCredentials: true, hasLocalCredentials: true, hasEverAcceptedSoftPrompt: true};
 
@@ -38,6 +39,7 @@ type FlowOutcomeContext = Parameters<typeof trackMFAFlowOutcome>[0];
 
 function buildContext(overrides: Partial<FlowOutcomeContext> = {}): FlowOutcomeContext {
     return {
+        exit: FLOW_EXIT.OUTCOME,
         isSuccessful: true,
         scenario: CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.REVEAL_PIN,
         scenarioResponse: {httpStatusCode: 200, reason: undefined, message: undefined, body: SECRET_BODY},
@@ -217,6 +219,7 @@ describe('trackMFAFlowOutcome', () => {
         // Given a failed flow with every field set, each next to the attributes it must arrive as. The `satisfies` makes a new
         // field fail compilation until its attributes are listed here.
         const context = {
+            exit: FLOW_EXIT.OUTCOME,
             isSuccessful: false,
             scenario: CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.REVEAL_PIN,
             scenarioResponse: {httpStatusCode: 403, reason: REASON.CLIENT_ERRORS.UNRECOGNIZED, message: 'reveal refused', body: SECRET_BODY},
@@ -234,6 +237,7 @@ describe('trackMFAFlowOutcome', () => {
             endState: {hasServerCredentials: true, hasLocalCredentials: false, hasEverAcceptedSoftPrompt: true},
         } satisfies FlowOutcomeContext;
         const attributesByField = {
+            exit: [['mfa.exit', FLOW_EXIT.OUTCOME]],
             isSuccessful: [['mfa.isSuccessful', false]],
             scenario: [['mfa.scenario', context.scenario]],
             scenarioResponse: [
@@ -288,19 +292,30 @@ describe('trackMFAFlowOutcome', () => {
         expect(mockCaptureMessage).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({extra: parameters?.mfa}));
     });
 
-    it('keeps the body out of the fallback log when reporting itself throws', () => {
-        // The fallback logs the whole context, so the body has to be gone before the tracker's own
-        // try block runs - otherwise a Sentry outage uploads card secrets to the application logs.
+    it('keeps the log line when Sentry throws, and leaves the exception to the caller', () => {
+        // Given Sentry fails on the event of an anomalous failure
         mockCaptureMessage.mockImplementationOnce(() => {
             throw new Error('Sentry is down');
         });
+        const context = buildContext({isSuccessful: false, error: createLocalMFAError(REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'reveal blew up')});
 
-        trackMFAFlowOutcome(buildContext({isSuccessful: false, error: createLocalMFAError(REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'reveal blew up')}));
+        // When the outcome is tracked
+        expect(() => trackMFAFlowOutcome(context)).toThrow('Sentry is down');
 
-        expect(mockLogWarn).toHaveBeenCalledWith(
-            '[trackMFAFlowOutcome] Failed to track MFA flow outcome',
-            expect.objectContaining({originalContext: expect.objectContaining({scenarioResponse: {httpStatusCode: 200, reason: undefined, message: undefined}})}),
-        );
-        expect(everythingReported()).not.toContain(SECRET_BODY.pan);
+        // Then its only log line is already out, because a Sentry outage must not take the outcome with it
+        expect(mockLogWarn).toHaveBeenCalledTimes(1);
+        expect(mockLogWarn).toHaveBeenCalledWith(`[MFA] MFA Flow Error: ${REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION}`, expect.anything());
+    });
+
+    it.each([FLOW_EXIT.ACCOUNT_CHANGED, FLOW_EXIT.STOPPED])('reports a flow that ended as "%s" as routine, named after its exit', (exit) => {
+        // Given a flow interrupted from outside, which has no error and no registration states
+        const context = buildContext({exit, isSuccessful: false, scenarioResponse: undefined, startState: undefined, endState: undefined});
+
+        // When its outcome is tracked
+        trackMFAFlowOutcome(context);
+
+        // Then the line says how the flow ended and opens no issue, because nothing failed
+        expect(mockLogInfo).toHaveBeenCalledWith(`[MFA] MFA Flow Error: ${exit}`, false, {mfa: expect.objectContaining({exit, failureClassification: 'routine'})});
+        expect(mockCaptureMessage).not.toHaveBeenCalled();
     });
 });

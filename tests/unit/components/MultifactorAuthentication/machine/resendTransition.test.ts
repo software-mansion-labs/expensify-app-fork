@@ -510,7 +510,7 @@ describe('MFA resend of a scenario action whose answer was lost', () => {
 
     it('reports every automatic and user retry with the outcome', async () => {
         // Given a lost answer, a lost re-send and a user retry whose request hangs once
-        const {actor, clock, finalizeInputs, settleScenarioAction, passResendPause, loseAnswerAndResend} = await startScenarioAction();
+        const {actor, clock, settleScenarioAction, passResendPause, loseAnswerAndResend} = await startScenarioAction();
         await loseAnswerAndResend();
         await settleScenarioAction(LOST);
         actor.send({type: 'RETRY_WITH_NEW_CHALLENGE'});
@@ -522,7 +522,7 @@ describe('MFA resend of a scenario action whose answer was lost', () => {
         await settleScenarioAction(SUCCEEDED);
 
         // Then the outcome carries each re-send with its reason and the user's retry
-        expect(finalizeInputs.at(0)).toEqual(
+        expect(actor.getSnapshot().context).toEqual(
             expect.objectContaining({
                 challengeRetries: 0,
                 resendReasons: [RESEND_REASON.NO_RESPONSE, RESEND_REASON.TIMEOUT],
@@ -622,7 +622,7 @@ describe('MFA resend of a scenario action whose answer was lost', () => {
             expect(finalizeInputs).toHaveLength(1);
             expect(finalizeInputs.at(0)?.error?.reason).toBe(REASON.LOCAL_ERRORS.UNCONFIRMED);
             expect(finalizeInputs.at(0)?.isCancelConfirmed).toBe(false);
-            expect(finalizeInputs.at(0)?.resendReasons).toEqual(resendReasons);
+            expect(actor.getSnapshot().context.resendReasons).toEqual(resendReasons);
             expect(cancelCalls).toHaveLength(0);
 
             actor.stop();
@@ -747,7 +747,7 @@ describe('MFA resend of a scenario action whose answer was lost', () => {
             expect(actor.getSnapshot().matches(MFA_STATE.CLOSING)).toBe(true);
             expect(finalizeInputs).toHaveLength(1);
             expect(finalizeInputs.at(0)?.error?.reason).toBe(REASON.LOCAL_ERRORS.UNCONFIRMED);
-            expect(finalizeInputs.at(0)?.userRetries).toBe(1);
+            expect(actor.getSnapshot().context.userRetries).toBe(1);
             expect(scenarioActionCalls).toHaveLength(2);
             expect(cancelCalls).toHaveLength(0);
 
@@ -774,7 +774,6 @@ describe('MFA resend of a scenario action whose answer was lost', () => {
 
             // Then the callback runs as unconfirmed, so the card order can open the card page, and the modal closes
             expect(actor.getSnapshot().matches(MFA_STATE.CLOSING)).toBe(true);
-            expect(finalizeInputs.at(0)?.scenarioName).toBe(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.SET_PIN_ORDER_CARD);
             expect(finalizeInputs.at(0)?.error?.reason).toBe(REASON.LOCAL_ERRORS.UNCONFIRMED);
 
             actor.stop();

@@ -418,7 +418,7 @@ describe('MFA cancel', () => {
             // Then the flow still reaches an outcome with an unhandled-exception error, so the user isn't stuck in cancelling
             const result = actor.getSnapshot();
             expect(matchesState(openAt(FINALIZING_OUTCOME), result.value)).toBe(true);
-            expect(result.context.error).toEqual(createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'Cancel threw: Deny exploded'));
+            expect(result.context.error).toEqual(createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'Cancel threw: Error'));
 
             actor.stop();
         });
@@ -1109,7 +1109,7 @@ describe('MFA cancel', () => {
 
                 // Then the approve's exception is shown, because a failed approve comes before a failed deny
                 expect(matchesState(openAt(FINALIZING_OUTCOME), actor.getSnapshot().value)).toBe(true);
-                expect(actor.getSnapshot().context.error).toEqual(createLocalMFAError(REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'Scenario action threw: Approve exploded'));
+                expect(actor.getSnapshot().context.error).toEqual(createLocalMFAError(REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'Scenario action threw: Error'));
 
                 actor.stop();
             });

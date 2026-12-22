@@ -1,5 +1,5 @@
 import type {MFARegistrationStateSnapshot} from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';
-import type {MultifactorAuthenticationScenarioResponse} from '@components/MultifactorAuthentication/config/types';
+import type {MultifactorAuthenticationScenario, MultifactorAuthenticationScenarioResponse} from '@components/MultifactorAuthentication/config/types';
 import type {ResendReason} from '@components/MultifactorAuthentication/machine/types';
 
 import Log from '@libs/Log';
@@ -8,32 +8,23 @@ import type {AuthTypeName, MultifactorAuthenticationReason} from '@libs/Multifac
 
 import CONST from '@src/CONST';
 
+import type {ValueOf} from 'type-fest';
+
 import * as Sentry from '@sentry/react-native';
 
 type FailureClassification = 'routine' | 'alternative_outcome' | 'anomalous' | 'unclassified';
 
-function classifyFailure(reason: MultifactorAuthenticationReason | undefined): FailureClassification {
-    if (!reason) {
-        return 'unclassified';
-    }
-    if (CONST.MULTIFACTOR_AUTHENTICATION.ROUTINE_FAILURES.has(reason)) {
-        return 'routine';
-    }
-    if (CONST.MULTIFACTOR_AUTHENTICATION.ALTERNATIVE_OUTCOMES.has(reason)) {
-        return 'alternative_outcome';
-    }
-    if (CONST.MULTIFACTOR_AUTHENTICATION.ANOMALOUS_FAILURES.has(reason)) {
-        return 'anomalous';
-    }
-    return 'unclassified';
-}
+type MFAFlowExit = ValueOf<typeof CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT>;
 
-type MFAFlowOutcomeContext = {
+type MFAFlowOutcome = {
+    exit: MFAFlowExit;
     isSuccessful: boolean;
-    scenario: string | undefined;
+    scenario: MultifactorAuthenticationScenario;
 
-    /** Callers pass the scenario response as-is; only its status/reason/message ever leave this module - see the sanitization in {@link trackMFAFlowOutcome}. */
+    /** Callers pass the scenario response as-is; only its status, reason and message ever leave this module. */
     scenarioResponse: MultifactorAuthenticationScenarioResponse | undefined;
+
+    /** Undefined for a success, and for a flow that was interrupted before it had a result. */
     error: MFAError | undefined;
     authenticationMethod: AuthTypeName | undefined;
     isRegistrationComplete: boolean;
@@ -50,75 +41,90 @@ type MFAFlowOutcomeContext = {
 
     /** Retries the user started with a fresh challenge after the app couldn't confirm the result. */
     userRetries: number;
-    startState: MFARegistrationStateSnapshot;
-    endState: MFARegistrationStateSnapshot;
+
+    /** Left out once another session is active, since the outcome then lands in that session's logs. */
+    startState?: MFARegistrationStateSnapshot;
+
+    /** Left out like `startState`, and when reading it failed. */
+    endState?: MFARegistrationStateSnapshot;
 };
 
-function trackMFAFlowOutcome(rawContext: MFAFlowOutcomeContext): void {
-    // The scenario response `body` carries scenario secrets - the reveal scenarios put the card PIN and
-    // the PAN/expiration/CVV there. Reduce it to the reportable fields before anything else in this
-    // function can see the context, including the catch-all below that logs the whole thing verbatim.
-    const context = {
-        ...rawContext,
+function classifyFailure({exit, error}: MFAFlowOutcome): FailureClassification {
+    // Nothing failed here: the flow was interrupted from outside.
+    if (exit === CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.ACCOUNT_CHANGED || exit === CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.STOPPED) {
+        return 'routine';
+    }
+    if (!error) {
+        return 'unclassified';
+    }
+    if (CONST.MULTIFACTOR_AUTHENTICATION.ROUTINE_FAILURES.has(error.reason)) {
+        return 'routine';
+    }
+    if (CONST.MULTIFACTOR_AUTHENTICATION.ALTERNATIVE_OUTCOMES.has(error.reason)) {
+        return 'alternative_outcome';
+    }
+    if (CONST.MULTIFACTOR_AUTHENTICATION.ANOMALOUS_FAILURES.has(error.reason)) {
+        return 'anomalous';
+    }
+    return 'unclassified';
+}
+
+/**
+ * Reports how a flow ended: always as a log line, and as a Sentry event when the failure isn't an expected one. The log line goes
+ * first, so an exception from Sentry can't take the outcome with it.
+ */
+function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
+    const {scenario, error, isSuccessful} = outcome;
+    const failureClassification = isSuccessful ? undefined : classifyFailure(outcome);
+    const eventMessage = isSuccessful ? 'MFA Flow Success' : `MFA Flow Error: ${error?.reason ?? outcome.exit}`;
+
+    // The scenario response `body` carries scenario secrets: the reveal scenarios put the card PIN and the PAN, expiration and
+    // CVV there. Every reported field is therefore listed by name instead of spreading the outcome.
+    const extra = {
+        exit: outcome.exit,
+        isSuccessful,
+        scenario,
         scenarioResponse: {
-            httpStatusCode: rawContext.scenarioResponse?.httpStatusCode,
-            reason: rawContext.scenarioResponse?.reason,
-            message: rawContext.scenarioResponse?.message,
+            httpStatusCode: outcome.scenarioResponse?.httpStatusCode,
+            reason: outcome.scenarioResponse?.reason,
+            message: outcome.scenarioResponse?.message,
         },
+        error: {
+            reason: error?.reason,
+            httpStatusCode: error?.httpStatusCode,
+            message: error?.message,
+        },
+        failureClassification,
+        authenticationMethod: outcome.authenticationMethod,
+        isRegistrationComplete: outcome.isRegistrationComplete,
+        isAuthorizationComplete: outcome.isAuthorizationComplete,
+        softPromptApproved: outcome.softPromptApproved,
+        recoveryAttempts: outcome.recoveryAttempts,
+        recoveredFrom: outcome.recoveredFrom,
+        challengeRetries: outcome.challengeRetries,
+        resendReasons: outcome.resendReasons,
+        userRetries: outcome.userRetries,
+        startState: outcome.startState,
+        endState: outcome.endState,
     };
 
-    try {
-        const failureClassification = context.isSuccessful ? undefined : classifyFailure(context.error?.reason);
-
-        const tags: Record<string, string> = {};
-        if (context.scenario) {
-            tags[CONST.TELEMETRY.TAGS.MFA_SCENARIO] = context.scenario;
-        }
-        if (!context.isSuccessful && context.error?.reason) {
-            tags[CONST.TELEMETRY.TAGS.MFA_ERROR_REASON] = context.error.reason;
-        }
-        tags[CONST.TELEMETRY.TAGS.MFA_RECOVERY_ATTEMPTS] = String(context.recoveryAttempts);
-
-        const eventMessage = context.isSuccessful ? 'MFA Flow Success' : `MFA Flow Error: ${context.error?.reason ?? ''}`;
-        const level = context.isSuccessful || failureClassification === 'routine' || failureClassification === 'alternative_outcome' ? 'info' : 'error';
-
-        const extra = {
-            isSuccessful: context.isSuccessful,
-            scenario: context.scenario,
-            scenarioResponse: context.scenarioResponse,
-            error: {
-                reason: context.error?.reason,
-                httpStatusCode: context.error?.httpStatusCode,
-                message: context.error?.message,
-            },
-            failureClassification,
-            authenticationMethod: context.authenticationMethod,
-            isRegistrationComplete: context.isRegistrationComplete,
-            isAuthorizationComplete: context.isAuthorizationComplete,
-            softPromptApproved: context.softPromptApproved,
-            recoveryAttempts: context.recoveryAttempts,
-            recoveredFrom: context.recoveredFrom,
-            challengeRetries: context.challengeRetries,
-            resendReasons: context.resendReasons,
-            userRetries: context.userRetries,
-            startState: context.startState,
-            endState: context.endState,
-        };
-
-        if (level === 'error') {
-            Sentry.captureMessage(eventMessage, {
-                level,
-                tags,
-                extra,
-                fingerprint: ['mfa-flow-outcome', 'error', context.error?.reason ?? context.scenarioResponse.reason ?? 'unknown'],
-            });
-            Log.warn(`[MFA] ${eventMessage}`, {mfa: extra});
-        } else {
-            Log.info(`[MFA] ${eventMessage}`, false, {mfa: extra});
-        }
-    } catch (sentryError) {
-        Log.warn('[trackMFAFlowOutcome] Failed to track MFA flow outcome', {sentryError, originalContext: context});
+    if (isSuccessful || failureClassification === 'routine' || failureClassification === 'alternative_outcome') {
+        Log.info(`[MFA] ${eventMessage}`, false, {mfa: extra});
+        return;
     }
+
+    Log.warn(`[MFA] ${eventMessage}`, {mfa: extra});
+    Sentry.captureMessage(eventMessage, {
+        level: 'error',
+        tags: {
+            [CONST.TELEMETRY.TAGS.MFA_SCENARIO]: scenario,
+            ...(error && {[CONST.TELEMETRY.TAGS.MFA_ERROR_REASON]: error.reason}),
+            [CONST.TELEMETRY.TAGS.MFA_RECOVERY_ATTEMPTS]: String(outcome.recoveryAttempts),
+        },
+        extra,
+        fingerprint: ['mfa-flow-outcome', 'error', error?.reason ?? outcome.scenarioResponse?.reason ?? 'unknown'],
+    });
 }
 
 export default trackMFAFlowOutcome;
+export type {MFAFlowExit, MFAFlowOutcome};

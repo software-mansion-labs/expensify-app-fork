@@ -107,6 +107,11 @@ function getErrorCode(error: unknown): string | undefined {
     return error instanceof Error && 'code' in error ? String(error.code) : undefined;
 }
 
+/** Describes a caught exception for the logs without its message, which can hold user data. */
+function getErrorNameAndCode(error: unknown): {errorName: string; errorCode: string | undefined} {
+    return {errorName: error instanceof Error ? error.name : typeof error, errorCode: getErrorCode(error)};
+}
+
 // We can assume that if error is a string, it has already been translated because it is server error
 function getErrorMessageWithTranslationData(error: string | null): string {
     return error ?? '';
@@ -298,6 +303,7 @@ export {
     getEarliestErrorField,
     getErrorCode,
     getErrorMessage,
+    getErrorNameAndCode,
     getErrorsWithTranslationData,
     getLatestErrorField,
     getLatestErrorFieldForAnyField,
