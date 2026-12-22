@@ -11,6 +11,8 @@ import type {ValueOf} from 'type-fest';
 
 import * as Sentry from '@sentry/react-native';
 
+import type {FlowStep, RecoveryCause} from './flowTransition';
+
 /** The reasons a flow ends with when an answer never came. */
 const LOST_ANSWER_REASONS = new Set<MultifactorAuthenticationReason>([
     CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE,
@@ -25,7 +27,7 @@ type MFAFlowOutcome = {
     exit: MFAFlowExit;
 
     /** The last step before the flow ended. For a confirmed cancel it is the step the user confirmed it in. */
-    endedAt: string;
+    endedInStep: FlowStep;
     isSuccessful: boolean;
     scenario: MultifactorAuthenticationScenario;
 
@@ -39,7 +41,7 @@ type MFAFlowOutcome = {
     isAuthorizationComplete: boolean;
     softPromptApproved: boolean;
     recoveryAttempts: number;
-    recoveredFrom: {reason: MultifactorAuthenticationReason; step: string} | undefined;
+    recoveredFrom: RecoveryCause | undefined;
 
     /** How many times a lost authorization challenge was requested again automatically. */
     challengeRetries: number;
@@ -52,6 +54,8 @@ type MFAFlowOutcome = {
 
     /** Retries the user started with a fresh challenge after the app couldn't confirm the result. */
     userRetries: number;
+
+    /** Whether the user confirmed the cancel dialog, also offline, where the flow ends without running the cancel. */
     isCancelConfirmed: boolean;
 
     /** How long the last scenario action took. For the wallet it includes the time the user spent in the native sheet. */
@@ -60,7 +64,7 @@ type MFAFlowOutcome = {
     /** From the start of the flow to its outcome, including the time it waited on the user. */
     flowDurationMs: number;
 
-    /** Whether the device was online for the whole wait whose lost answer ended the flow. Undefined when no lost answer did. */
+    /** Whether the device was online for the whole wait whose lost answer ended the flow. Undefined when another reason did. */
     wasOnlineThroughWait: boolean | undefined;
 
     /** Left out once another session is active, since the outcome then lands in that session's logs. */
@@ -108,7 +112,7 @@ function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
     // CVV there. Every reported field is therefore listed by name instead of spreading the outcome.
     const extra = {
         exit: outcome.exit,
-        endedAt: outcome.endedAt,
+        endedInStep: outcome.endedInStep,
         isSuccessful,
         scenario,
         scenarioResponse: {

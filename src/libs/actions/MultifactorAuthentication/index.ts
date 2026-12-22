@@ -493,6 +493,22 @@ function forgetLocallyProcessed3DSTransactionReview(transactionID: string) {
     cleanUpLocallyProcessed3DSTransactionReviews([transactionID]);
 }
 
+type LostDenyAnswer = {
+    transactionID: string;
+    isResent: boolean;
+
+    /** Whether any of the requests got no answer in time. */
+    hasTimedOut: boolean;
+
+    /** How the deny ended after all. */
+    reason: MultifactorAuthenticationReason | undefined;
+};
+
+/** Leaves the only log line of a deny whose answer was lost, once it is known how the deny ended. */
+function logLostDenyAnswer(answer: LostDenyAnswer) {
+    Log.info('[MFA] Deny answer lost', false, {mfa: answer});
+}
+
 /**
  * A deny needs no challenge and a repeated one answers "already denied", so a deny whose answer was lost is sent once
  * more when the device is online. Only within `DENY_RESEND_WINDOW_MS` of the first one though, so no deny goes out long
@@ -512,7 +528,7 @@ async function denyTransaction({transactionID}: DenyTransactionParams) {
     if (reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
         forgetLocallyProcessed3DSTransactionReview(transactionID);
     }
-    Log.info('[MFA] Deny answer lost', false, {mfa: {transactionID, isResent: canResend, hasTimedOut: firstAttempt.hasTimedOut || lastAttempt.hasTimedOut, reason}});
+    logLostDenyAnswer({transactionID, isResent: canResend, hasTimedOut: firstAttempt.hasTimedOut || lastAttempt.hasTimedOut, reason});
     return lastAttempt.response;
 }
 
@@ -527,7 +543,7 @@ async function fireAndForgetDenyTransaction({transactionID}: DenyTransactionPara
         return;
     }
     forgetLocallyProcessed3DSTransactionReview(transactionID);
-    Log.info('[MFA] Deny answer lost', false, {mfa: {transactionID, isResent: false, hasTimedOut, reason: response.reason}});
+    logLostDenyAnswer({transactionID, isResent: false, hasTimedOut, reason: response.reason});
 }
 
 /** Asks the server whether the transaction still awaits fraud review. The response also refreshes the queue in Onyx */

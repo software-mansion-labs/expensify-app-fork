@@ -69,7 +69,6 @@ type ActorAtState = ReturnType<typeof createActorAtState>;
 /** A step of the flow, with the context it needs to be running and the way its result arrives. */
 type FlowStep = {
     description: string;
-    name: string;
     flow: StateValue;
     context: Parameters<typeof createActorAtState>[1];
     sendFailure: (actor: ActorAtState, error: MFAError) => void;
@@ -81,7 +80,6 @@ type RecoverableStep = FlowStep & {recoverableErrors: MFAError[]};
 // Signing reads the local key and requests the authentication challenge, so it meets both kinds of recoverable failure.
 const SIGNING_CHALLENGE_STEP: RecoverableStep = {
     description: 'signing the challenge',
-    name: MFA_STATE.SIGNING_CHALLENGE,
     flow: {[MFA_STATE.PROMPT]: {[MFA_STATE.AUTHORIZING]: MFA_STATE.SIGNING_CHALLENGE}},
     context: {registrationChallenge: MFA_TEST_REGISTRATION_CHALLENGE, softPromptApproved: true},
     sendFailure: (actor, error) => sendAuthorizeDone(actor, {success: false, error}),
@@ -91,7 +89,6 @@ const SIGNING_CHALLENGE_STEP: RecoverableStep = {
 // The scenario action only hears from the server that it no longer knows the key.
 const EXECUTING_SCENARIO_ACTION_STEP: RecoverableStep = {
     description: 'executing the scenario action',
-    name: MFA_STATE.EXECUTING_SCENARIO_ACTION,
     flow: {[MFA_STATE.PROMPT]: {[MFA_STATE.AUTHORIZING]: MFA_STATE.EXECUTING_SCENARIO_ACTION}},
     context: {signedChallenge: MFA_TEST_SIGNED_CHALLENGE, authenticationMethod: MFA_TEST_AUTH_METHOD, softPromptApproved: true},
     sendFailure: (actor, error) => sendExecuteScenarioActionDone(actor, {success: false, error}),
@@ -103,7 +100,6 @@ const RECOVERABLE_STEPS = [SIGNING_CHALLENGE_STEP, EXECUTING_SCENARIO_ACTION_STE
 // Registering has no key the server could have forgotten; it recovers only when the server dropped its registration challenge.
 const REGISTERING_KEY_STEP: FlowStep = {
     description: 'registering the key',
-    name: MFA_STATE.REGISTERING_KEY,
     flow: {[MFA_STATE.PROMPT]: {[MFA_STATE.CREATING_CREDENTIAL]: MFA_STATE.REGISTERING_KEY}},
     context: {registrationChallenge: MFA_TEST_REGISTRATION_CHALLENGE, registrationKeyInfo: MFA_TEST_KEY_INFO, softPromptApproved: true},
     sendFailure: (actor, error) => sendRegisterCredentialDone(actor, {success: false, error}),
@@ -113,7 +109,6 @@ const REGISTERING_KEY_STEP: FlowStep = {
 const NON_RECOVERABLE_STEPS: FlowStep[] = [
     {
         description: 'requesting the registration challenge',
-        name: MFA_STATE.REQUESTING_REGISTRATION_CHALLENGE,
         flow: {[MFA_STATE.VALIDATE_CODE]: MFA_STATE.REQUESTING_REGISTRATION_CHALLENGE},
         context: {validateCode: MFA_TEST_VALIDATE_CODE},
         sendFailure: (actor, error) => sendRequestRegistrationChallengeDone(actor, {success: false, error}),
@@ -189,14 +184,14 @@ describe('MFA recovery', () => {
         actor.stop();
     });
 
-    it('keeps what the failed attempt did for the outcome telemetry', () => {
-        // Given the flow registered a key and the user approved the soft prompt before signing
+    it('keeps the soft prompt approval of the failed attempt', () => {
+        // Given the user approved the soft prompt before signing
         const actor = startAt(SIGNING_CHALLENGE_STEP);
 
         // When signing fails and the flow recovers
         SIGNING_CHALLENGE_STEP.sendFailure(actor, KEY_NOT_FOUND_ERROR);
 
-        // Then the telemetry fields still say so, since the outcome reports what happened in the whole flow
+        // Then the approval is still there, since the outcome reports what happened in the whole flow
         expect(actor.getSnapshot().context).toMatchObject({softPromptApproved: true});
 
         actor.stop();

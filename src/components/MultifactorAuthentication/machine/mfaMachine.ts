@@ -14,6 +14,8 @@ import {requestValidateCodeAction} from '@userActions/User';
 import CONST from '@src/CONST';
 import SCREENS from '@src/SCREENS';
 
+import type {SnapshotFrom} from 'xstate';
+
 import {CONST as COMMON_CONST} from 'expensify-common';
 import {and, assign, not, or, setup, stateIn} from 'xstate';
 
@@ -960,5 +962,8 @@ const MFAMachine = setup({
     },
 });
 
+type MfaSnapshot = SnapshotFrom<typeof MFAMachine>;
+
 export default MFAMachine;
 export {isModalHiddenOnSuccess};
+export type {MfaSnapshot};

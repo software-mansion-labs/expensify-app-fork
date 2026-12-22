@@ -123,10 +123,14 @@ type MfaModalState =
 type MultifactorAuthenticationInitEvent<T extends MultifactorAuthenticationScenario = MultifactorAuthenticationScenario> = {
     type: 'INIT';
     accountID: number;
+
+    /** The machine works with `scenario`; only the flow telemetry reads the name. */
     scenarioName: T;
     scenario: MultifactorAuthenticationScenarioConfigFor<T>;
     payload: MultifactorAuthenticationScenarioParams<T> | undefined;
     runScenarioAction: RunScenarioAction;
+
+    /** Read only by the flow telemetry, to compare with the state at the end. The machine loads its own. */
     registrationStateAtStart: MFARegistrationStateSnapshot;
 };
 

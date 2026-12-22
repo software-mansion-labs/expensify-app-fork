@@ -6,6 +6,7 @@
 import captureRegistrationState from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';
 import type {MFARegistrationStateSnapshot} from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';
 import type {MfaMachineEvent} from '@components/MultifactorAuthentication/machine/machineEvents';
+import type {MfaSnapshot} from '@components/MultifactorAuthentication/machine/mfaMachine';
 import type {MfaContext, MultifactorAuthenticationInitEvent} from '@components/MultifactorAuthentication/machine/types';
 
 import {getCurrentUserEmail} from '@libs/CurrentUserStore';
@@ -19,7 +20,7 @@ import CONST from '@src/CONST';
 import type {InspectionEvent} from 'xstate';
 
 import type {FlowHistory} from './flowHistory';
-import type {FlowTransition, MfaSnapshot} from './flowTransition';
+import type {FlowStep, FlowTransition} from './flowTransition';
 import type {MFAFlowExit, MFAFlowOutcome} from './trackMFAFlowOutcome';
 
 import addMFABreadcrumb from './breadcrumbs';
@@ -57,32 +58,46 @@ function createFlowRecord(event: MultifactorAuthenticationInitEvent): FlowRecord
     };
 }
 
+/** Reports that the telemetry itself failed. The exception's message may hold flow data, so only its name and code are logged. */
+function reportRecorderFailure(error: unknown) {
+    try {
+        Log.warn('[MFA] Flow telemetry failed', {mfa: getErrorNameAndCode(error)});
+    } catch {
+        // The logger is what failed, so there is nowhere left to report it, and an exception here would break the flow.
+    }
+}
+
 /**
  * Leaves a breadcrumb for every event that moved the flow, opened or closed the cancel dialog, or finished a step. The last one
- * matters when a confirmed cancel holds the scenario action's result without moving.
+ * matters when a confirmed cancel holds the scenario action's result without moving. A breadcrumb that fails is reported here,
+ * because the event that left it may also end the flow, and its outcome must still go out.
  */
-function addTransitionBreadcrumb({eventName, from, to, result}: FlowTransition, scenario: string) {
-    addMFABreadcrumb(
-        'Transition',
-        {
-            from: from.step,
-            to: to.step,
-            event: eventName,
-            scenario,
-            isOffline: to.isOffline,
-            ...(result?.reason && {reason: result.reason}),
-            ...(result?.httpStatusCode !== undefined && {httpStatusCode: result.httpStatusCode}),
-        },
-        result?.hasFailed ? 'error' : 'info',
-    );
+function addTransitionBreadcrumb({eventName, from, to, result}: FlowTransition, scenario: FlowRecord['scenarioName']) {
+    try {
+        addMFABreadcrumb(
+            'Transition',
+            {
+                from: from.step,
+                to: to.step,
+                event: eventName,
+                scenario,
+                isOffline: to.isOffline,
+                ...(result?.reason && {reason: result.reason}),
+                ...(result?.httpStatusCode !== undefined && {httpStatusCode: result.httpStatusCode}),
+            },
+            result?.hasFailed ? 'error' : 'info',
+        );
+    } catch (error) {
+        reportRecorderFailure(error);
+    }
 }
 
 /** Adds the transition to the breadcrumbs and to the flow's history. */
-function recordTransition(flow: FlowRecord, transition: FlowTransition, {recoveryAttempts}: MfaContext): FlowRecord {
-    const {from, to, result, dependsOnNetwork} = transition;
+function recordTransition(flow: FlowRecord, transition: FlowTransition, recoveryAttempts: number): FlowRecord {
+    const {from, to, result, isNetworkDependent} = transition;
     const hasMoved = to.step !== from.step || to.isCancelConfirmVisible !== from.isCancelConfirmVisible || result !== undefined;
     // A network change alone says something only while the flow depends on the network.
-    const isNetworkBreadcrumb = !hasMoved && to.isOffline !== from.isOffline && dependsOnNetwork && flow.networkBreadcrumbCount < MAX_NETWORK_BREADCRUMBS;
+    const isNetworkBreadcrumb = !hasMoved && to.isOffline !== from.isOffline && isNetworkDependent && flow.networkBreadcrumbCount < MAX_NETWORK_BREADCRUMBS;
 
     if (hasMoved || isNetworkBreadcrumb) {
         addTransitionBreadcrumb(transition, flow.scenarioName);
@@ -118,20 +133,11 @@ function getOutcomeError(context: MfaContext, exit: MFAFlowExit) {
     return exit === FLOW_EXIT.CANCELLED_OFFLINE ? createLocalMFAError(REASON.LOCAL_ERRORS.CANCELED, 'User cancelled the MFA flow offline') : undefined;
 }
 
-/** Reads the registration state at the end of the flow. A failed read must not cost the outcome, so it only leaves the state out. */
-async function readEndState(accountID: number): Promise<MFARegistrationStateSnapshot | undefined> {
-    try {
-        return await captureRegistrationState(accountID);
-    } catch {
-        return undefined;
-    }
-}
-
 /**
  * Reports the outcome of the flow. Everything it needs from the flow is read before the first await, so the next flow can't mix
  * into this one. The registration state describes the flow's account, so it is left out once another session is active.
  */
-async function reportOutcome(flow: FlowRecord, context: MfaContext, exit: MFAFlowExit, lastStep: string): Promise<void> {
+async function reportOutcome(flow: FlowRecord, context: MfaContext, exit: MFAFlowExit, lastStep: FlowStep): Promise<void> {
     const {accountID, sessionEmail, startState} = flow;
     const error = getOutcomeError(context, exit);
     const outcome: MFAFlowOutcome = {
@@ -145,7 +151,6 @@ async function reportOutcome(flow: FlowRecord, context: MfaContext, exit: MFAFlo
         softPromptApproved: context.softPromptApproved,
         recoveryAttempts: context.recoveryAttempts,
         challengeRetries: context.challengeRetries,
-        isCancelConfirmed: context.isCancelConfirmed,
         ...summarizeHistory(flow.history, lastStep, error?.reason),
     };
     const hasSessionChanged = () => exit === FLOW_EXIT.ACCOUNT_CHANGED || getCurrentUserEmail() !== sessionEmail;
@@ -154,17 +159,9 @@ async function reportOutcome(flow: FlowRecord, context: MfaContext, exit: MFAFlo
         trackMFAFlowOutcome(outcome);
         return;
     }
-    const endState = await readEndState(accountID);
+    // A failed read must not cost the outcome, so it only leaves the end state out.
+    const endState = await captureRegistrationState(accountID).catch(() => undefined);
     trackMFAFlowOutcome(hasSessionChanged() ? outcome : {...outcome, startState, endState});
-}
-
-/** Reports that the telemetry itself failed. The exception's message may hold flow data, so only its name and code are logged. */
-function reportRecorderFailure(error: unknown) {
-    try {
-        Log.warn('[MFA] Flow telemetry failed', {mfa: getErrorNameAndCode(error)});
-    } catch {
-        // The logger is what failed, so there is nowhere left to report it, and an exception here would break the flow.
-    }
 }
 
 /**
@@ -193,7 +190,7 @@ function createFlowRecorder() {
                 return;
             }
             const transition = getFlowTransition(event, snapshot, flow.history.position);
-            flow = recordTransition(flow, transition, snapshot.context);
+            flow = recordTransition(flow, transition, snapshot.context.recoveryAttempts);
 
             const exit = getExit(event, snapshot);
             if (exit && !flow.isOutcomeReported) {

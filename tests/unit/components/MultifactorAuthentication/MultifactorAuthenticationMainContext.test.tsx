@@ -44,7 +44,7 @@ const FRESH_DEVICE: MFARegistrationStateSnapshot = {hasServerCredentials: false,
 const FIRST_ACCOUNT_ID = 123;
 const SECOND_ACCOUNT_ID = 456;
 let mockIsOffline = false;
-let mockAccountID = 123;
+let mockAccountID = FIRST_ACCOUNT_ID;
 let mockRegistrationState = ENROLLED;
 type MockOperations = {
     deviceVerificationType: string;
@@ -658,7 +658,7 @@ describe('Wallet MFA provider', () => {
         // When the provider goes away
         view.unmount();
 
-        // Then the outcome says the flow was stopped
+        // Then the outcome says the flow was stopped, so its start isn't left without an outcome
         await waitFor(() => expect(trackMFAFlowOutcome).toHaveBeenCalledTimes(1));
         expect(trackMFAFlowOutcome).toHaveBeenCalledWith(expect.objectContaining({exit: FLOW_EXIT.STOPPED}));
     });

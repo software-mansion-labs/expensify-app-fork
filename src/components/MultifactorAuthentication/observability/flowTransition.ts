@@ -3,18 +3,25 @@
  * only what may leave the app, so nothing built on top of it can report a secret the event carried.
  */
 import type {MfaActorId, MfaMachineEvent} from '@components/MultifactorAuthentication/machine/machineEvents';
-import type mfaMachine from '@components/MultifactorAuthentication/machine/mfaMachine';
+import type {MfaSnapshot} from '@components/MultifactorAuthentication/machine/mfaMachine';
 
 import type {MultifactorAuthenticationReason} from '@libs/MultifactorAuthentication/shared/types';
 
 import CONST from '@src/CONST';
 
-import type {SnapshotFrom, StateValue} from 'xstate';
+import type {ValueOf} from 'type-fest';
+import type {StateValue} from 'xstate';
 
 const {MFA_STATE, REASON} = CONST.MULTIFACTOR_AUTHENTICATION;
 
+/** Name of a state of the MFA machine. */
+type FlowStep = ValueOf<typeof MFA_STATE>;
+
+/** The failure a recovery started from and the step it happened in. */
+type RecoveryCause = {reason: MultifactorAuthenticationReason; step: FlowStep};
+
 /** The actor whose answer the flow waits for in each step with a request out. A cancel in flight keeps waiting for the scenario action. */
-const AWAITED_ACTORS = new Map<string, MfaActorId>([
+const AWAITED_ACTORS = new Map<FlowStep, MfaActorId>([
     [MFA_STATE.REQUESTING_REGISTRATION_CHALLENGE, 'requestRegistrationChallenge'],
     [MFA_STATE.REGISTERING_KEY, 'registerCredential'],
     [MFA_STATE.SIGNING_CHALLENGE, 'authorize'],
@@ -23,12 +30,10 @@ const AWAITED_ACTORS = new Map<string, MfaActorId>([
     [MFA_STATE.CANCELLING, 'cancelScenario'],
 ]);
 
-type MfaSnapshot = SnapshotFrom<typeof mfaMachine>;
-
 /** The parts of the machine's state telemetry compares between two snapshots. */
 type FlowPosition = {
     /** Name of the innermost state the flow is in, or of the modal's own state once the flow is over. */
-    step: string;
+    step: FlowStep;
     isCancelConfirmVisible: boolean;
     isOffline: boolean;
 };
@@ -52,13 +57,22 @@ type FlowTransition = {
     result: StepResult | undefined;
 
     /** Whether the flow depends on the network now: a request is out, or the next one waits for the connection. */
-    dependsOnNetwork: boolean;
+    isNetworkDependent: boolean;
 };
 
 const INITIAL_POSITION: FlowPosition = {step: MFA_STATE.CLOSED, isCancelConfirmVisible: false, isOffline: false};
 
-function getInnermostState(value: StateValue | undefined): string | undefined {
-    return typeof value === 'object' ? getInnermostState(Object.values(value).at(0)) : value;
+const FLOW_STEPS: ReadonlySet<string> = new Set(Object.values(MFA_STATE));
+
+function isFlowStep(state: string | undefined): state is FlowStep {
+    return state !== undefined && FLOW_STEPS.has(state);
+}
+
+function getInnermostStep(value: StateValue | undefined): FlowStep | undefined {
+    if (typeof value === 'object') {
+        return getInnermostStep(Object.values(value).at(0));
+    }
+    return isFlowStep(value) ? value : undefined;
 }
 
 function getPosition({value}: MfaSnapshot, previous: FlowPosition): FlowPosition {
@@ -68,7 +82,7 @@ function getPosition({value}: MfaSnapshot, previous: FlowPosition): FlowPosition
     }
     const {flow, cancelConfirm, network} = value[MFA_STATE.OPEN];
     return {
-        step: getInnermostState(flow) ?? previous.step,
+        step: getInnermostStep(flow) ?? previous.step,
         isCancelConfirmVisible: cancelConfirm === MFA_STATE.CANCEL_CONFIRM_VISIBLE,
         isOffline: network === MFA_STATE.OFFLINE,
     };
@@ -100,8 +114,8 @@ function getEventName({type}: MfaMachineEvent): string {
 
 function getFlowTransition(event: MfaMachineEvent, snapshot: MfaSnapshot, from: FlowPosition): FlowTransition {
     const to = getPosition(snapshot, from);
-    return {eventName: getEventName(event), from, to, result: getStepResult(event), dependsOnNetwork: snapshot.hasTag('waitingForNetwork') || AWAITED_ACTORS.has(to.step)};
+    return {eventName: getEventName(event), from, to, result: getStepResult(event), isNetworkDependent: snapshot.hasTag('waitingForNetwork') || AWAITED_ACTORS.has(to.step)};
 }
 
 export {AWAITED_ACTORS, getFlowTransition, INITIAL_POSITION};
-export type {FlowPosition, FlowTransition, MfaSnapshot};
+export type {FlowPosition, FlowStep, FlowTransition, RecoveryCause};

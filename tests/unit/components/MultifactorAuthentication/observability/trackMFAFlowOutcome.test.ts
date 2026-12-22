@@ -40,7 +40,7 @@ type FlowOutcomeContext = Parameters<typeof trackMFAFlowOutcome>[0];
 function buildContext(overrides: Partial<FlowOutcomeContext> = {}): FlowOutcomeContext {
     return {
         exit: FLOW_EXIT.OUTCOME,
-        endedAt: MFA_STATE.AWAITING_RESULT,
+        endedInStep: MFA_STATE.AWAITING_RESULT,
         isSuccessful: true,
         scenario: CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.REVEAL_PIN,
         scenarioResponse: {httpStatusCode: 200, reason: undefined, message: undefined, body: SECRET_BODY},
@@ -255,7 +255,7 @@ describe('trackMFAFlowOutcome', () => {
         {description: 'a failed wallet provisioning', reason: REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, classification: 'anomalous'},
         {description: 'a reported fraud', reason: REASON.FLOW_OUTCOMES.FRAUD_REPORTED, classification: 'alternative_outcome'},
     ])('classifies $description as $classification', ({reason, classification}) => {
-        // Given a flow that ended with a reason that used to have no class
+        // Given a flow that ended with a reason whose class decides whether Sentry gets an issue
         const context = buildContext({isSuccessful: false, error: createLocalMFAError(reason, 'ended')});
 
         // When its outcome is tracked
@@ -270,11 +270,11 @@ describe('trackMFAFlowOutcome', () => {
         // field fail compilation until its attributes are listed here.
         const context = {
             exit: FLOW_EXIT.OUTCOME,
-            endedAt: MFA_STATE.CANCELLING_IN_FLIGHT,
+            endedInStep: MFA_STATE.CANCELLING_IN_FLIGHT,
             isSuccessful: false,
             scenario: CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.REVEAL_PIN,
             scenarioResponse: {httpStatusCode: 403, reason: REASON.CLIENT_ERRORS.UNRECOGNIZED, message: 'reveal refused', body: SECRET_BODY},
-            error: createMFAErrorFromApiResponse(500, REASON.SERVER_ERRORS.UNRECOGNIZED, 'server failed'),
+            error: {...createMFAErrorFromApiResponse(500, REASON.SERVER_ERRORS.UNRECOGNIZED, 'server failed'), source: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.BACKEND},
             authenticationMethod: PASSKEY_AUTH_TYPE.NAME,
             isRegistrationComplete: true,
             isAuthorizationComplete: true,
@@ -294,7 +294,7 @@ describe('trackMFAFlowOutcome', () => {
         } satisfies FlowOutcomeContext;
         const attributesByField = {
             exit: [['mfa.exit', FLOW_EXIT.OUTCOME]],
-            endedAt: [['mfa.endedAt', MFA_STATE.CANCELLING_IN_FLIGHT]],
+            endedInStep: [['mfa.endedInStep', MFA_STATE.CANCELLING_IN_FLIGHT]],
             isSuccessful: [['mfa.isSuccessful', false]],
             scenario: [['mfa.scenario', context.scenario]],
             scenarioResponse: [
@@ -306,6 +306,7 @@ describe('trackMFAFlowOutcome', () => {
                 ['mfa.error.httpStatusCode', 500],
                 ['mfa.error.reason', REASON.SERVER_ERRORS.UNRECOGNIZED],
                 ['mfa.error.message', 'server failed'],
+                ['mfa.error.source', CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.BACKEND],
                 ['mfa.failureClassification', 'anomalous'],
             ],
             authenticationMethod: [['mfa.authenticationMethod', PASSKEY_AUTH_TYPE.NAME]],

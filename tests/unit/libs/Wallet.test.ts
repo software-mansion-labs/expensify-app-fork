@@ -655,7 +655,7 @@ describe('Android Unified Push Provisioning', () => {
             // When Google ends the attempt
             const result = await addAndroid(usCard, 'Jane', 'Card', {isUnifiedPushProvisioningEnabled: true});
 
-            // Then the caller gets the status it has always handled
+            // Then the caller gets the wallet's status, because outside MFA nothing handles a thrown backend failure
             expect(result).toBe('error');
         });
     });

@@ -1,15 +1,11 @@
 import CONST from '@src/CONST';
 
-import type {SnapshotFrom} from 'xstate';
-
-import type MFAMachine from './mfaMachine';
+import type {MfaSnapshot} from './mfaMachine';
 import type {MfaContext, MfaModalState} from './types';
 
 import {isModalHiddenOnSuccess} from './mfaMachine';
 
 const MFA_STATE = CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE;
-
-type MfaSnapshot = SnapshotFrom<typeof MFAMachine>;
 
 /** The machine-derived state consumers read: the wired context subset plus the modal lifecycle state. */
 type MfaState = MfaContext & {

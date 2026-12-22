@@ -128,32 +128,35 @@ async function handleAddCardToWallet(card: Card, cardHolderName: string, _cardDe
 
     // A UK/EU card can only answer Google with the token from the verified call, without one it stays on the legacy flow
     const isGoogleOpaquePaymentCardSupported = isUkEuCard ? !!walletProvisioningToken : isUnifiedPushProvisioningEnabled;
+    const googleCardData = {...cardData, isGoogleOpaquePaymentCardSupported};
     const answerCredentialsRequest = isGoogleOpaquePaymentCardSupported ? createPaymentCredentialsHandler(card, walletData, signal, walletProvisioningToken) : rejectPaymentCredentials;
+
+    // Without MFA the callers only handle the wallet's own status and errors, so a backend failure isn't thrown to them.
     if (!authentication) {
-        return addCardToGoogleWallet({...cardData, isGoogleOpaquePaymentCardSupported}, answerCredentialsRequest);
+        return addCardToGoogleWallet(googleCardData, answerCredentialsRequest);
     }
 
     // Google reports a failed credentials request as its own failure, so the backend one is kept here to be thrown instead.
-    let backendFailure: unknown;
-    try {
-        const status = await addCardToGoogleWallet({...cardData, isGoogleOpaquePaymentCardSupported}, async (request) => {
+    let backendFailure: WalletProvisioningError | undefined;
+    const [result] = await Promise.allSettled([
+        addCardToGoogleWallet(googleCardData, async (request) => {
             backendFailure = undefined;
             try {
                 return await answerCredentialsRequest(request);
             } catch (error) {
-                if (error instanceof WalletProvisioningError) {
-                    backendFailure = error;
-                }
+                backendFailure = error instanceof WalletProvisioningError ? error : undefined;
                 throw error;
             }
-        });
-        if (status === 'error' && backendFailure && !signal?.aborted) {
-            throw backendFailure;
-        }
-        return status;
-    } catch (error) {
-        throw signal?.aborted ? error : (backendFailure ?? error);
+        }),
+    ]);
+    const hasFailed = result.status === 'rejected' || result.value === 'error';
+    if (hasFailed && backendFailure && !signal?.aborted) {
+        throw backendFailure;
     }
+    if (result.status === 'rejected') {
+        throw result.reason;
+    }
+    return result.value;
 }
 
 function isCardInWallet(card: Card): Promise<boolean> {
