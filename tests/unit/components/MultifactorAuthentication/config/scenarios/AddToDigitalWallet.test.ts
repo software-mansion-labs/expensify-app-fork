@@ -52,6 +52,8 @@ describe('AddToDigitalWallet scenario', () => {
         };
         expect(response.reason).toBe(expectedReasons[status]);
         expect(response).not.toHaveProperty('body');
+        // Only an error is a failure of the wallet, a cancel is the user's choice.
+        expect(response.failureSource).toBe(status === 'error' ? CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.WALLET_STATUS : undefined);
         expect(getPaymentMethods).not.toHaveBeenCalled();
     });
 
@@ -65,7 +67,12 @@ describe('AddToDigitalWallet scenario', () => {
         const response = await AddToDigitalWallet.action(params, undefined);
 
         // Then the wallet reason replaces the backend one and the message keeps the backend detail.
-        expect(response).toEqual({...failure, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, message: `${failure.reason} - ${message}`});
+        expect(response).toEqual({
+            ...failure,
+            reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
+            message: `${failure.reason} - ${message}`,
+            failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.BACKEND,
+        });
     });
 
     it.each(['401 Authentication required', '401 Unauthorized', '401 Registration required', '401 Invalid signed challenge', '400 Invalid authentication method'])(
@@ -90,8 +97,13 @@ describe('AddToDigitalWallet scenario', () => {
         // When the scenario normalizes it.
         const response = await AddToDigitalWallet.action(params, undefined);
 
-        // Then only the wallet reason is exposed.
-        expect(response).toEqual({httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, message: undefined});
+        // Then only the wallet reason and the source are exposed.
+        expect(response).toEqual({
+            httpStatusCode: undefined,
+            reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
+            message: undefined,
+            failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NATIVE_EXCEPTION,
+        });
     });
 
     it.each([CONST.PLATFORM.IOS, CONST.PLATFORM.ANDROID])('refreshes successful %s tokenization and skips the MFA success screen', async (platform) => {
@@ -167,6 +179,7 @@ describe('AddToDigitalWallet scenario', () => {
 
         // Then the flow cancel reason wins over the wallet sheet one.
         expect(response.reason).toBe(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED);
+        expect(response).not.toHaveProperty('failureSource');
     });
 
     it('only overrides the failure screen for the wallet reason', () => {

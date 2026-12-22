@@ -108,6 +108,20 @@ describe('trackMFAFlowOutcome', () => {
         expect(everythingReported()).not.toContain(SECRET_BODY.cvv);
     });
 
+    it('reports which part of the scenario action failed', () => {
+        // Given a wallet flow whose backend call failed
+        const error = {
+            ...createMFAErrorFromApiResponse(500, REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, 'provisioning failed'),
+            source: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.BACKEND,
+        };
+
+        // When its outcome is tracked
+        trackMFAFlowOutcome(buildContext({isSuccessful: false, error}));
+
+        // Then the source is reported next to the reason, which is the same for every wallet failure
+        expect(mockLogWarn).toHaveBeenCalledWith(expect.any(String), {mfa: expect.objectContaining({error})});
+    });
+
     it('reports the recovery a successful flow needed and the failure it started from', () => {
         // Given a flow that succeeded after recovering from `Registration required`
         const context = buildContext({recoveryAttempts: 1, recoveredFrom: RECOVERED_FROM});

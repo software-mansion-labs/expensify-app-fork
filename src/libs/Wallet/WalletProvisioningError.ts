@@ -2,8 +2,11 @@
 import type {MultifactorAuthenticationScenarioResponse} from '@components/MultifactorAuthentication/config/types';
 
 class WalletProvisioningError extends Error {
-    constructor(readonly response: MultifactorAuthenticationScenarioResponse) {
-        super('Digital wallet provisioning failed');
+    constructor(
+        readonly response: MultifactorAuthenticationScenarioResponse,
+        message = 'Digital wallet provisioning failed',
+    ) {
+        super(message);
     }
 }
 

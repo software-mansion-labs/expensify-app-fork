@@ -1,13 +1,20 @@
 import {getErrorNameAndCode} from '@libs/ErrorUtils';
 
+import type {ValueOf} from 'type-fest';
+
 import type {MultifactorAuthenticationReason} from './types';
 
 import VALUES from './VALUES';
+
+type MFAFailureSource = ValueOf<typeof VALUES.FAILURE_SOURCE>;
 
 type MFAError = {
     readonly reason: MultifactorAuthenticationReason;
     readonly httpStatusCode?: number;
     readonly message: string | undefined;
+
+    /** Which part of the scenario action failed, for the scenarios that can tell. */
+    readonly source?: MFAFailureSource;
 };
 
 function createLocalMFAError(reason: MultifactorAuthenticationReason, message: string | undefined): MFAError {
@@ -48,5 +55,5 @@ function getMFAFailureError(result: MFAResult): MFAError {
     return result.error;
 }
 
-export type {MFAError, MFAResult};
+export type {MFAError, MFAFailureSource, MFAResult};
 export {createCanceledMFAResult, createLocalMFAError, createMFAErrorFromApiResponse, createUnhandledExceptionMFAError, getMFAFailureError};

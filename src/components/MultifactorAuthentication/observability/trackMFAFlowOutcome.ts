@@ -120,6 +120,7 @@ function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
             reason: error?.reason,
             httpStatusCode: error?.httpStatusCode,
             message: error?.message,
+            source: error?.source,
         },
         failureClassification,
         authenticationMethod: outcome.authenticationMethod,

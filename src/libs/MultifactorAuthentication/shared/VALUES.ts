@@ -477,6 +477,16 @@ const SHARED_VALUES = {
         STOPPED: 'stopped',
     },
 
+    /** Where a scenario action failed, for scenarios whose action does more than one request, like adding a card to a digital wallet. */
+    FAILURE_SOURCE: {
+        /** The native wallet finished without adding the card. */
+        WALLET_STATUS: 'walletStatus',
+        /** The backend refused or didn't return the card data the wallet needs. */
+        BACKEND: 'backend',
+        /** The native wallet module threw. */
+        NATIVE_EXCEPTION: 'nativeException',
+    },
+
     /** The most breadcrumbs a flow leaves for network changes alone, so a flapping connection can't push the flow's steps out of the trail. */
     MAX_NETWORK_BREADCRUMBS: 10,
 

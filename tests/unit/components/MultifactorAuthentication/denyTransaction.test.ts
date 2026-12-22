@@ -1,4 +1,5 @@
 import {makeRequestWithSideEffects} from '@libs/API';
+import Log from '@libs/Log';
 import {getIsOffline, refresh, subscribe} from '@libs/NetworkState';
 
 import {denyTransaction, fireAndForgetDenyTransaction} from '@userActions/MultifactorAuthentication';
@@ -28,6 +29,13 @@ const DENIED = {jsonCode: 200, message: undefined};
 const HANGING = new Promise<undefined>(() => {});
 
 const makeRequestMock = jest.mocked(makeRequestWithSideEffects);
+const logInfoSpy = jest.spyOn(Log, 'info').mockImplementation(() => {});
+const logHmmmSpy = jest.spyOn(Log, 'hmmm').mockImplementation(() => {});
+
+/** Every log line about a lost deny answer, without the ones other modules leave. */
+function getLostDenyLogs() {
+    return [...logInfoSpy.mock.calls, ...logHmmmSpy.mock.calls].filter(([message]) => message.startsWith('[MFA]'));
+}
 
 /** Whether this device still remembers deciding on the transaction. */
 async function isLocalDecisionKept() {
@@ -352,6 +360,64 @@ describe('denyTransaction', () => {
         expect(makeRequestMock).toHaveBeenCalledTimes(2);
         expect(result.reason).toBe(REASON.LOCAL_ERRORS.NO_RESPONSE);
         expect(await isLocalDecisionKept()).toBe(false);
+    });
+});
+
+describe('the log of a lost deny answer', () => {
+    beforeEach(() => {
+        jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    it('stays silent when the first deny is answered', async () => {
+        // Given the deny gets its answer
+        makeRequestMock.mockResolvedValueOnce(DENIED);
+
+        // When the user denies
+        await denyTransaction({transactionID: TRANSACTION_ID});
+
+        // Then nothing is logged, since no answer was lost
+        expect(getLostDenyLogs()).toEqual([]);
+    });
+
+    it.each([
+        {
+            description: 'both denies hang',
+            answer: () => makeRequestMock.mockReturnValueOnce(HANGING).mockReturnValueOnce(HANGING),
+            expected: {isResent: true, hasTimedOut: true, reason: REASON.LOCAL_ERRORS.NO_RESPONSE},
+        },
+        {
+            description: 'only the first deny hangs',
+            answer: () => makeRequestMock.mockReturnValueOnce(HANGING).mockResolvedValueOnce(DENIED),
+            expected: {isResent: true, hasTimedOut: true, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED},
+        },
+        {
+            description: 'the first answer is lost without a timeout',
+            answer: () => makeRequestMock.mockResolvedValueOnce(LOST).mockResolvedValueOnce(DENIED),
+            expected: {isResent: true, hasTimedOut: false, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED},
+        },
+        {
+            description: 'the device stays offline past the re-send window',
+            answer: () => {
+                jest.mocked(getIsOffline).mockReturnValue(true);
+                makeRequestMock.mockResolvedValueOnce(LOST);
+            },
+            expected: {isResent: false, hasTimedOut: false, reason: REASON.LOCAL_ERRORS.NO_RESPONSE},
+        },
+    ])('is one line saying how it ended when $description', async ({answer, expected}) => {
+        // Given the answer to the first deny is lost
+        answer();
+
+        // When the deny settles
+        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+        await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_REQUEST_TIMEOUT_MS * 2 + CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS);
+        await resultPromise;
+
+        // Then a single line tells the whole story under the key that is forwarded to Sentry
+        expect(getLostDenyLogs()).toEqual([['[MFA] Deny answer lost', false, {mfa: {transactionID: TRANSACTION_ID, ...expected}}]]);
     });
 });
 

@@ -13,6 +13,7 @@ import {addCardToGoogleWallet, checkWalletAvailability, getCardStatusBySuffix, g
 import type {AddCardToWalletOptions} from './types';
 
 import isCardStatusInWallet from './isCardStatusInWallet';
+import WalletProvisioningError from './WalletProvisioningError';
 
 // The backend accepts a token requestor ID of up to 15 digits
 const TOKEN_REQUESTOR_ID_REGEX = /^\d{1,15}$/;
@@ -127,10 +128,32 @@ async function handleAddCardToWallet(card: Card, cardHolderName: string, _cardDe
 
     // A UK/EU card can only answer Google with the token from the verified call, without one it stays on the legacy flow
     const isGoogleOpaquePaymentCardSupported = isUkEuCard ? !!walletProvisioningToken : isUnifiedPushProvisioningEnabled;
-    return addCardToGoogleWallet(
-        {...cardData, isGoogleOpaquePaymentCardSupported},
-        isGoogleOpaquePaymentCardSupported ? createPaymentCredentialsHandler(card, walletData, signal, walletProvisioningToken) : rejectPaymentCredentials,
-    );
+    const answerCredentialsRequest = isGoogleOpaquePaymentCardSupported ? createPaymentCredentialsHandler(card, walletData, signal, walletProvisioningToken) : rejectPaymentCredentials;
+    if (!authentication) {
+        return addCardToGoogleWallet({...cardData, isGoogleOpaquePaymentCardSupported}, answerCredentialsRequest);
+    }
+
+    // Google reports a failed credentials request as its own failure, so the backend one is kept here to be thrown instead.
+    let backendFailure: unknown;
+    try {
+        const status = await addCardToGoogleWallet({...cardData, isGoogleOpaquePaymentCardSupported}, async (request) => {
+            backendFailure = undefined;
+            try {
+                return await answerCredentialsRequest(request);
+            } catch (error) {
+                if (error instanceof WalletProvisioningError) {
+                    backendFailure = error;
+                }
+                throw error;
+            }
+        });
+        if (status === 'error' && backendFailure && !signal?.aborted) {
+            throw backendFailure;
+        }
+        return status;
+    } catch (error) {
+        throw signal?.aborted ? error : (backendFailure ?? error);
+    }
 }
 
 function isCardInWallet(card: Card): Promise<boolean> {

@@ -2,7 +2,7 @@ import type DotLottieAnimation from '@components/LottieAnimations/types';
 import type {AllowedAuthenticationMethods} from '@components/MultifactorAuthentication/biometrics/checkDeviceEligibility';
 import type {CancelConfirmModalProps} from '@components/MultifactorAuthentication/components/Modals/createCancelConfirmModal';
 
-import type {MFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
+import type {MFAError, MFAFailureSource} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import type {
     AllMultifactorAuthenticationBaseParameters,
     MultifactorAuthenticationActionParams,
@@ -76,6 +76,9 @@ type MultifactorAuthenticationScenarioResponse = {
 
     /** Optional response body containing scenario-specific data (e.g., {pin: number} for PIN reveal) */
     body?: Record<string, unknown>;
+
+    /** Which part of the action failed. It is only reported, the flow itself doesn't depend on it. */
+    failureSource?: MFAFailureSource;
 };
 
 /**

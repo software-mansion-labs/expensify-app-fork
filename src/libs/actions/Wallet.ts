@@ -2,7 +2,7 @@ import * as API from '@libs/API';
 import type {AcceptWalletTermsParams, AnswerQuestionsForWalletParams, CreateDigitalWalletParams, UpdatePersonalDetailsForWalletParams, VerifyIdentityParams} from '@libs/API/parameters';
 import {READ_COMMANDS, SIDE_EFFECT_REQUEST_COMMANDS, WRITE_COMMANDS} from '@libs/API/types';
 import Log from '@libs/Log';
-import {isHttpSuccess, parseHttpResponse} from '@libs/MultifactorAuthentication/shared/helpers';
+import {isHttpResponse, isHttpSuccess, parseHttpResponse} from '@libs/MultifactorAuthentication/shared/helpers';
 import type {WalletAuthentication} from '@libs/Wallet/types';
 import WalletProvisioningError from '@libs/Wallet/WalletProvisioningError';
 
@@ -506,7 +506,13 @@ async function createGoogleOpaquePaymentCard({
         typeof opaquePaymentCard !== 'string' ||
         !opaquePaymentCard
     ) {
-        throw new Error(`createGoogleOpaquePaymentCard failed, jsonCode: ${response?.jsonCode}`);
+        const {httpStatusCode, reason} = parseHttpResponse(response?.jsonCode, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CREATE_DIGITAL_WALLET, undefined);
+        const hasErrorStatus = isHttpResponse(httpStatusCode) && !isHttpSuccess(httpStatusCode);
+        // The backend message is left out: it can match the text of a rejected signed challenge, which this request doesn't carry.
+        throw new WalletProvisioningError(
+            {httpStatusCode: hasErrorStatus ? httpStatusCode : undefined, reason: reason ?? CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNRECOGNIZED, message: undefined},
+            `createGoogleOpaquePaymentCard failed, jsonCode: ${response?.jsonCode}`,
+        );
     }
     return {opaquePaymentCard, googleOpaquePaymentCard};
 }
