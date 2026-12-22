@@ -1,6 +1,5 @@
 import {deviceVerificationType} from '@components/MultifactorAuthentication/biometrics/operations';
 import {navigate as mfaNavigate, resetMfaNavigation} from '@components/MultifactorAuthentication/mfaNavigation';
-import addMFABreadcrumb from '@components/MultifactorAuthentication/observability/breadcrumbs';
 
 import {isHttpResponse, isHttpSuccess} from '@libs/MultifactorAuthentication/shared/helpers';
 import type {MFAError, MFAResult} from '@libs/MultifactorAuthentication/shared/MFAResult';
@@ -138,7 +137,7 @@ function getRecoveryTransition(step: RecoverableStep, cause: keyof typeof RECOVE
     return {
         guard: {type: 'canRecover', params: ({event}: RecoverableStepDone) => ({result: event.output, reasons: RECOVERY_CAUSES[cause].reasons})},
         target: VALIDATE_CODE_TARGET,
-        actions: [{type: 'logRecoveryStarted', params: getRecoveryParams}, ...RECOVERY_CAUSES[cause].actions, {type: 'prepareRecovery', params: getRecoveryParams}, 'requestValidateCode'],
+        actions: [...RECOVERY_CAUSES[cause].actions, {type: 'prepareRecovery', params: getRecoveryParams}, 'requestValidateCode'],
     } as const;
 }
 
@@ -161,13 +160,6 @@ function isIdempotentScenario({context}: {context: MfaContext}) {
  */
 function canResendScenarioAction({context}: {context: MfaContext}) {
     return context.resendAttempts < CONST.MULTIFACTOR_AUTHENTICATION.MAX_RESENDS && isIdempotentScenario({context});
-}
-
-function getResendActions(reason: ResendReason) {
-    return [
-        {type: 'countResend', params: {reason}},
-        {type: 'addResendBreadcrumb', params: {reason}},
-    ] as const;
 }
 
 // Which prompt variant the screen renders is a device property, resolved once per platform.
@@ -343,9 +335,6 @@ const MFAMachine = setup({
         markCancelConfirmed: assign({isCancelConfirmed: true}),
         abortScenarioAction: ({context}) => context.scenarioActionAbortController?.abort(),
         applyInFlightCancelOutcome: assign(({context}) => getInFlightCancelOutcome(context)),
-        logRecoveryStarted: (_, {error, step}: {error: MFAError; step: RecoverableStep}) => {
-            addMFABreadcrumb('Recovery started', {reason: error.reason, step}, 'warning');
-        },
         clearServerCredentialList: () => clearLocalMFAPublicKeyList(),
         // Drops the failed attempt's registration challenge, so re-registration starts from a new validate code. The
         // validate code, key info and signed challenge are cleared by the exit actions of the states that hold them.
@@ -359,9 +348,6 @@ const MFAMachine = setup({
         countChallengeRetry: assign({challengeRetries: ({context}) => context.challengeRetries + 1}),
         // Starts a reachability check now instead of at the next periodic one, so a dead connection can show up as offline before the retry.
         refreshNetworkState: () => refreshNetworkState(),
-        addChallengeRetryBreadcrumb: ({context}) => {
-            addMFABreadcrumb('Authorization challenge lost, requesting it again', {scenario: context.scenarioName}, 'warning');
-        },
         countResend: assign(({context}, {reason}: {reason: ResendReason}) => ({
             resendAttempts: context.resendAttempts + 1,
             pendingResendReason: reason,
@@ -371,30 +357,10 @@ const MFAMachine = setup({
             resendReasons: context.pendingResendReason ? [...context.resendReasons, context.pendingResendReason] : context.resendReasons,
             pendingResendReason: undefined,
         })),
-        addResendBreadcrumb: ({context}, {reason}: {reason: ResendReason}) => {
-            addMFABreadcrumb('Scenario action answer lost, re-sending it', {scenario: context.scenarioName, reason}, 'warning');
-        },
         startUserRetry: assign({signedChallenge: undefined, hasRetriedUnconfirmed: true, userRetries: ({context}) => context.userRetries + 1}),
-        addUserRetryBreadcrumb: ({context}) => {
-            addMFABreadcrumb('Trying the scenario action again with a fresh challenge', {scenario: context.scenarioName, userRetries: context.userRetries});
-        },
-        addUnconfirmedBreadcrumb: ({context}) => {
-            addMFABreadcrumb('Scenario action result unconfirmed', {scenario: context.scenarioName, isCancelConfirmed: context.isCancelConfirmed}, 'warning');
-        },
         markUnconfirmed: assign({
             error: () => createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNCONFIRMED, 'Closed without knowing whether the scenario action went through'),
         }),
-        // Without these a flow waiting for the network looks the same as a stuck one in Sentry.
-        addNetworkOfflineBreadcrumb: ({context}) => {
-            addMFABreadcrumb('Network offline', {scenario: context.scenarioName}, 'warning');
-        },
-        addNetworkOnlineBreadcrumb: ({context}) => {
-            addMFABreadcrumb('Network online', {scenario: context.scenarioName});
-        },
-        // Keeps the message and payload that existing Sentry queries for an offline cancel filter on.
-        addOfflineCancelBreadcrumb: ({context}) => {
-            addMFABreadcrumb('Flow cancelled - closing directly', {hasScenario: !!context.scenario, isOffline: true}, 'warning');
-        },
         // Clears the module-level navigation buffer (pendingNavigation/hasInitialLaidOut). Owned by
         // the machine so a navigator that unmounts mid-close cannot leave a stale buffered screen
         // behind for the next flow.
@@ -443,14 +409,14 @@ const MFAMachine = setup({
                         // as unconfirmed once the user tried again (see `closesUnconfirmed`).
                         CONFIRM_CANCEL: [
                             {guard: and(['canConfirmCancelOffline', 'hasRetriedUnconfirmed']), target: OUTCOME_TARGET, actions: 'markUnconfirmed'},
-                            {guard: 'canConfirmCancelOffline', target: CLOSING_TARGET, actions: 'addOfflineCancelBreadcrumb'},
+                            {guard: 'canConfirmCancelOffline', target: CLOSING_TARGET},
                             {guard: stateIn(CANCEL_CONFIRM_VISIBLE_TARGET), target: `.${MFA_STATE.CANCELLING}`},
                         ],
                         // Every cancel that doesn't ask first. The dialog region only opens the dialog.
                         REQUEST_CANCEL: [
                             // Ends the flow without the scenario's cancel logic. The callback still runs with UNCONFIRMED.
                             {guard: 'closesUnconfirmed', target: OUTCOME_TARGET, actions: 'markUnconfirmed'},
-                            {guard: 'canCancelOffline', target: CLOSING_TARGET, actions: 'addOfflineCancelBreadcrumb'},
+                            {guard: 'canCancelOffline', target: CLOSING_TARGET},
                         ],
                     },
                     states: {
@@ -721,7 +687,7 @@ const MFAMachine = setup({
                                                     {
                                                         guard: {type: 'canRetryChallenge', params: ({event}) => ({result: event.output})},
                                                         target: MFA_STATE.AWAITING_CHALLENGE_RETRY,
-                                                        actions: ['countChallengeRetry', 'addChallengeRetryBreadcrumb'],
+                                                        actions: 'countChallengeRetry',
                                                     },
                                                     // Recovery above still wins, and a failure on its way ends on the failure screen.
                                                     {guard: {type: 'canReturnToUnconfirmed', params: ({event}) => ({result: event.output})}, target: MFA_STATE.DECISION_UNCONFIRMED},
@@ -789,7 +755,7 @@ const MFAMachine = setup({
                                                     {
                                                         guard: {type: 'canResend', params: ({event}) => ({result: event.output})},
                                                         target: MFA_STATE.RESEND_PENDING,
-                                                        actions: getResendActions(CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON.NO_RESPONSE),
+                                                        actions: {type: 'countResend', params: {reason: CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON.NO_RESPONSE}},
                                                     },
                                                     {guard: {type: 'isUnconfirmedResult', params: ({event}) => ({result: event.output})}, target: MFA_STATE.DECISION_UNCONFIRMED},
                                                     {
@@ -826,7 +792,7 @@ const MFAMachine = setup({
                                                             {
                                                                 guard: 'canResendAfterTimeout',
                                                                 target: RESEND_PENDING_TARGET,
-                                                                actions: getResendActions(CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON.TIMEOUT),
+                                                                actions: {type: 'countResend', params: {reason: CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON.TIMEOUT}},
                                                             },
                                                             {target: DECISION_UNCONFIRMED_TARGET},
                                                         ],
@@ -881,12 +847,11 @@ const MFAMachine = setup({
                                         // challenge, so it needs the user's tap. Back and Close leave without sending anything.
                                         [MFA_STATE.DECISION_UNCONFIRMED]: {
                                             id: MFA_STATE.DECISION_UNCONFIRMED,
-                                            entry: 'addUnconfirmedBreadcrumb',
                                             on: {
                                                 RETRY_WITH_NEW_CHALLENGE: {
                                                     guard: 'canRetryUnconfirmed',
                                                     target: MFA_STATE.WAITING_TO_SIGN,
-                                                    actions: ['startUserRetry', 'addUserRetryBreadcrumb'],
+                                                    actions: 'startUserRetry',
                                                 },
                                             },
                                         },
@@ -990,12 +955,12 @@ const MFAMachine = setup({
                     invoke: {id: 'watchNetwork', src: 'watchNetwork'},
                     states: {
                         [MFA_STATE.ONLINE]: {
-                            on: {NETWORK_OFFLINE: {target: MFA_STATE.OFFLINE, actions: 'addNetworkOfflineBreadcrumb'}},
+                            on: {NETWORK_OFFLINE: MFA_STATE.OFFLINE},
                         },
                         // Steps already sent keep running; only the steps that would go to the network next wait for `online`.
                         [MFA_STATE.OFFLINE]: {
                             id: MFA_STATE.OFFLINE,
-                            on: {NETWORK_ONLINE: {target: MFA_STATE.ONLINE, actions: 'addNetworkOnlineBreadcrumb'}},
+                            on: {NETWORK_ONLINE: MFA_STATE.ONLINE},
                         },
                     },
                 },

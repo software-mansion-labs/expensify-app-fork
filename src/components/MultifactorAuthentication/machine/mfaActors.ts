@@ -67,23 +67,15 @@ const requestRegistrationChallengeActor = fromPromise<RequestRegistrationChallen
 /**
  * Runs the platform credential ceremony. It is kept apart from backend registration so the machine can
  * stop and restart it while the cancel confirmation is up without touching a registration request
- * already sent. The breadcrumb label predates the split and is kept for telemetry continuity.
+ * already sent.
  */
-const createCredentialActor = fromPromise<CreateCredentialOutput, CreateCredentialInput>(async ({input, signal}) => {
-    const creationResult = await createCredential({...input, signal});
-    addMFABreadcrumb('Biometric registration completed', creationResult.success ? {success: true} : creationResult.error, creationResult.success ? 'info' : 'error');
-    return creationResult;
-});
+const createCredentialActor = fromPromise<CreateCredentialOutput, CreateCredentialInput>(({input, signal}) => createCredential({...input, signal}));
 
 /**
  * Registers the key the ceremony created with the backend. A failure is returned as-is, with no
  * rollback of the credential the platform already created.
  */
-const registerCredentialActor = fromPromise<RegisterCredentialOutput, RegisterCredentialInput>(async ({input}) => {
-    const registrationResult = await processRegistration({keyInfo: input.keyInfo});
-    addMFABreadcrumb('Backend registration completed', registrationResult.success ? {success: true} : registrationResult.error, registrationResult.success ? 'info' : 'error');
-    return registrationResult;
-});
+const registerCredentialActor = fromPromise<RegisterCredentialOutput, RegisterCredentialInput>(({input}) => processRegistration({keyInfo: input.keyInfo}));
 
 /**
  * Requests the authorization challenge and runs the platform ceremony that signs it. While the flow is
@@ -94,10 +86,9 @@ const registerCredentialActor = fromPromise<RegisterCredentialOutput, RegisterCr
 const authorizeActor = fromPromise<AuthorizeOutput, AuthorizeInput>(async ({input, signal}) => {
     const {httpStatusCode, challenge, reason, message} = await requestAuthorizationChallenge();
     if (!isHttpSuccess(httpStatusCode) || !challenge) {
-        const challengeError = createMFAErrorFromApiResponse(httpStatusCode, reason, message);
-        addMFABreadcrumb('Authorization challenge failed', challengeError, 'error');
-        return {success: false, error: challengeError};
+        return {success: false, error: createMFAErrorFromApiResponse(httpStatusCode, reason, message)};
     }
+    // The challenge and the ceremony share this actor, so the flow recorder can't tell which of them a failure came from.
     addMFABreadcrumb('Authorization challenge received');
 
     // The flow may have been cancelled, or the cancel confirmation opened, while the challenge request was
@@ -107,13 +98,7 @@ const authorizeActor = fromPromise<AuthorizeOutput, AuthorizeInput>(async ({inpu
     }
 
     const authResult = await authorize({accountID: input.accountID, challenge, signal});
-    addMFABreadcrumb(
-        'Biometric authorization completed',
-        authResult.success ? {success: true, authMethod: authResult.authenticationMethod.code} : authResult.error,
-        authResult.success ? 'info' : 'error',
-    );
     if (!authResult.success && !signal.aborted && CONST.MULTIFACTOR_AUTHENTICATION.CREDENTIAL_FAILURES_REQUIRING_LOCAL_DELETION.has(authResult.error.reason)) {
-        addMFABreadcrumb('Authorization key reset', authResult.error, 'warning');
         await deleteLocalCredentials(input.accountID, signal);
     }
     return authResult;
@@ -136,7 +121,6 @@ const executeScenarioActionActor = fromPromise<ExecuteScenarioActionOutput, Exec
         },
         {signal: abortController.signal},
     );
-    addMFABreadcrumb('Scenario action completed', scenarioResult.success ? {success: true} : scenarioResult.error, scenarioResult.success ? 'info' : 'error');
     if (!scenarioResult.success) {
         return scenarioResult;
     }
@@ -174,14 +158,6 @@ const finalizeOutcomeActor = fromPromise<FinalizeOutcomeOutput, FinalizeOutcomeI
         callbackResponse = CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN;
     }
 
-    addMFABreadcrumb('Flow completed', {
-        isSuccessful,
-        callbackResponse,
-        httpStatusCode: input.scenarioResponse?.httpStatusCode ?? input.error?.httpStatusCode,
-        reason: input.scenarioResponse?.reason ?? input.error?.reason,
-        message: input.scenarioResponse?.message ?? input.error?.message,
-    });
-
     return {callbackResponse};
 });
 
@@ -192,11 +168,8 @@ const finalizeOutcomeActor = fromPromise<FinalizeOutcomeOutput, FinalizeOutcomeI
  */
 const cancelScenarioActor = fromPromise<CancelScenarioOutput, CancelScenarioInput>(async ({input}) => {
     if (input.onCancel) {
-        const error = await input.onCancel(input.payload);
-        addMFABreadcrumb('Flow cancelled with onCancel', error, 'warning');
-        return error;
+        return input.onCancel(input.payload);
     }
-    addMFABreadcrumb('Flow cancelled', {reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED}, 'warning');
     return createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED, 'User cancelled the MFA flow');
 });
 

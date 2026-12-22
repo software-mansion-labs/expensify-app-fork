@@ -5,7 +5,6 @@
 import captureRegistrationState from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';
 import type {MFARegistrationStateSnapshot} from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';
 import type {MfaMachineEvent} from '@components/MultifactorAuthentication/machine/machineEvents';
-import type mfaMachine from '@components/MultifactorAuthentication/machine/mfaMachine';
 import type {MfaContext, MultifactorAuthenticationInitEvent} from '@components/MultifactorAuthentication/machine/types';
 
 import {getCurrentUserEmail} from '@libs/CurrentUserStore';
@@ -16,16 +15,17 @@ import {getIsOffline} from '@libs/NetworkState';
 
 import CONST from '@src/CONST';
 
-import type {InspectionEvent, SnapshotFrom} from 'xstate';
+import type {InspectionEvent} from 'xstate';
 
+import type {FlowPosition, FlowTransition, MfaSnapshot} from './flowTransition';
 import type {MFAFlowExit, MFAFlowOutcome} from './trackMFAFlowOutcome';
 
+import addMFABreadcrumb from './breadcrumbs';
+import {getFlowTransition, INITIAL_POSITION} from './flowTransition';
 import trackMFAFlowOutcome from './trackMFAFlowOutcome';
 import trackMFAFlowStart from './trackMFAFlowStart';
 
-const {MFA_STATE, FLOW_EXIT} = CONST.MULTIFACTOR_AUTHENTICATION;
-
-type MfaSnapshot = SnapshotFrom<typeof mfaMachine>;
+const {MFA_STATE, FLOW_EXIT, REASON, MAX_NETWORK_BREADCRUMBS} = CONST.MULTIFACTOR_AUTHENTICATION;
 
 /** What the recorder knows about the flow in progress. */
 type FlowRecord = {
@@ -37,6 +37,10 @@ type FlowRecord = {
 
     startState: MFARegistrationStateSnapshot;
     isOutcomeReported: boolean;
+
+    /** Where the flow was after the previous event. */
+    position: FlowPosition;
+    networkBreadcrumbCount: number;
 };
 
 function createFlowRecord(event: MultifactorAuthenticationInitEvent): FlowRecord {
@@ -46,7 +50,43 @@ function createFlowRecord(event: MultifactorAuthenticationInitEvent): FlowRecord
         sessionEmail: getCurrentUserEmail(),
         startState: event.registrationStateAtStart,
         isOutcomeReported: false,
+        position: INITIAL_POSITION,
+        networkBreadcrumbCount: 0,
     };
+}
+
+/**
+ * Leaves a breadcrumb for every event that moved the flow, opened or closed the cancel dialog, or finished a step. The last one
+ * matters when a confirmed cancel holds the scenario action's result without moving.
+ */
+function addTransitionBreadcrumb({eventName, from, to, result}: FlowTransition, scenario: string) {
+    addMFABreadcrumb(
+        'Transition',
+        {
+            from: from.step,
+            to: to.step,
+            event: eventName,
+            scenario,
+            isOffline: to.isOffline,
+            ...(result?.reason && {reason: result.reason}),
+            ...(result?.httpStatusCode !== undefined && {httpStatusCode: result.httpStatusCode}),
+        },
+        result?.hasFailed ? 'error' : 'info',
+    );
+}
+
+/** Adds the event to the trail and returns the flow's record after it. */
+function recordTransition(flow: FlowRecord, event: MfaMachineEvent, snapshot: MfaSnapshot): FlowRecord {
+    const transition = getFlowTransition(event, snapshot, flow.position);
+    const {from, to, result, dependsOnNetwork} = transition;
+    const hasMoved = to.step !== from.step || to.isCancelConfirmVisible !== from.isCancelConfirmVisible || result !== undefined;
+    // A network change alone says something only while the flow depends on the network.
+    const isNetworkBreadcrumb = !hasMoved && to.isOffline !== from.isOffline && dependsOnNetwork && flow.networkBreadcrumbCount < MAX_NETWORK_BREADCRUMBS;
+
+    if (hasMoved || isNetworkBreadcrumb) {
+        addTransitionBreadcrumb(transition, flow.scenarioName);
+    }
+    return {...flow, position: to, networkBreadcrumbCount: flow.networkBreadcrumbCount + (isNetworkBreadcrumb ? 1 : 0)};
 }
 
 /** Tells how the flow ended, or returns undefined while it is still running. */
@@ -70,7 +110,7 @@ function getOutcomeError(context: MfaContext, exit: MFAFlowExit) {
     if (exit === FLOW_EXIT.OUTCOME) {
         return context.error;
     }
-    return exit === FLOW_EXIT.CANCELLED_OFFLINE ? createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED, 'User cancelled the MFA flow offline') : undefined;
+    return exit === FLOW_EXIT.CANCELLED_OFFLINE ? createLocalMFAError(REASON.LOCAL_ERRORS.CANCELED, 'User cancelled the MFA flow offline') : undefined;
 }
 
 /** Reads the registration state at the end of the flow. A failed read must not cost the outcome, so it only leaves the state out. */
@@ -149,10 +189,12 @@ function createFlowRecorder() {
             if (!flow) {
                 return;
             }
+            flow = recordTransition(flow, event, snapshot);
+
             const exit = getExit(event, snapshot);
             if (exit && !flow.isOutcomeReported) {
                 // Set before reporting, so a failed report can't turn into a second outcome.
-                flow.isOutcomeReported = true;
+                flow = {...flow, isOutcomeReported: true};
                 reportOutcome(flow, snapshot.context, exit).catch(reportRecorderFailure);
             }
         } catch (error) {

@@ -11,6 +11,10 @@ import {createActor, waitFor} from 'xstate';
 const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
 const CALLBACK_RESPONSE = CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE;
 
+const mockAddMFABreadcrumb = jest.fn<void, unknown[]>();
+
+jest.mock('@components/MultifactorAuthentication/observability/breadcrumbs', () => ({__esModule: true, default: (...args: unknown[]) => mockAddMFABreadcrumb(...args)}));
+
 function buildInput(overrides: Partial<FinalizeOutcomeInput> = {}): FinalizeOutcomeInput {
     return {
         callback: jest.fn().mockResolvedValue(CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN),
@@ -32,6 +36,10 @@ async function runFinalizeOutcomeActor(input: FinalizeOutcomeInput) {
 }
 
 describe('finalizeOutcome actor', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
     it('derives the callback input from the scenario response and forwards the payload unchanged', async () => {
         const callback = jest.fn().mockResolvedValue(CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN);
         const input = buildInput({
@@ -87,5 +95,18 @@ describe('finalizeOutcome actor', () => {
 
         expect(snapshot.status).toBe('done');
         expect(snapshot.output).toEqual({callbackResponse: CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN});
+    });
+
+    it("reports a callback that throws by the exception's name, never its message", async () => {
+        // Given a callback that throws an exception whose message holds private data
+        const input = buildInput({callback: jest.fn().mockRejectedValue(new TypeError('private-marker'))});
+
+        // When the outcome is finalized
+        await runFinalizeOutcomeActor(input);
+
+        // Then Sentry learns what kind of exception it was and nothing it said
+        expect(mockAddMFABreadcrumb).toHaveBeenCalledTimes(1);
+        expect(mockAddMFABreadcrumb).toHaveBeenCalledWith('Scenario callback threw', expect.objectContaining({errorName: 'TypeError'}), 'error');
+        expect(JSON.stringify(mockAddMFABreadcrumb.mock.calls)).not.toContain('private-marker');
     });
 });

@@ -19,6 +19,7 @@ import createInitEvent, {
 import {actorErrorEventType, createActorDoneEvent} from 'tests/utils/mfa/flowPaths';
 import startPendingFlowActor from 'tests/utils/mfa/startPendingFlowActor';
 import waitForBatchedUpdates from 'tests/utils/waitForBatchedUpdates';
+import {SimulatedClock} from 'xstate';
 
 type LoggedData = Record<string, unknown>;
 
@@ -37,7 +38,9 @@ const mockLog = jest.requireMock<{
     default: {info: jest.Mock<void, [message: string, sendNow: boolean, parameters: {mfa: LoggedData}]>; warn: jest.Mock<void, [message: string, parameters: {mfa: LoggedData}]>};
 }>('@libs/Log').default;
 
-const {MFA_STATE, REASON, FLOW_EXIT} = CONST.MULTIFACTOR_AUTHENTICATION;
+const {addBreadcrumb: mockAddBreadcrumb} = jest.requireMock<{addBreadcrumb: jest.Mock<void, [{message: string; level: string; data: LoggedData}]>}>('@sentry/react-native');
+
+const {MFA_STATE, REASON, FLOW_EXIT, MAX_NETWORK_BREADCRUMBS} = CONST.MULTIFACTOR_AUTHENTICATION;
 const END_STATE: MFARegistrationStateSnapshot = {hasServerCredentials: true, hasLocalCredentials: true, hasEverAcceptedSoftPrompt: true};
 const FIRST_SESSION = 'first@example.com';
 const SECOND_SESSION = 'second@example.com';
@@ -72,6 +75,9 @@ function getLogLines(pattern: RegExp) {
 }
 
 const getOutcomes = () => getLogLines(/MFA Flow (Success|Error)/);
+/** Every breadcrumb so far, with its level next to its data. */
+const getBreadcrumbs = () => mockAddBreadcrumb.mock.calls.map(([{level, data}]): LoggedData => ({level, ...data}));
+
 const getStarts = () => getLogLines(/Flow started/);
 
 describe('createFlowRecorder', () => {
@@ -216,6 +222,142 @@ describe('createFlowRecorder', () => {
 
             // Then the outcome is reported without it, because the outcome matters more than the comparison
             expect(getOutcomes()).toEqual([{message: '[MFA] MFA Flow Success', data: expect.objectContaining({startState: MFA_TEST_REGISTRATION_STATE_AT_START, endState: undefined})}]);
+
+            actor.stop();
+        });
+    });
+
+    describe('breadcrumbs', () => {
+        const SCENARIO = CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.BIOMETRICS_TEST;
+
+        it('leaves one for every step, in one format', () => {
+            // Given a flow whose scenario action the backend rejects
+            const {actor} = startRecordedFlow([...START_EVENTS, SIGNED_EVENT, FAILED_EVENT]);
+
+            // When the trail is read back
+            const breadcrumbs = getBreadcrumbs();
+
+            // Then it shows the whole way with the event behind each step, and only the failure stands out as an error
+            const shared = {level: 'info', scenario: SCENARIO, isOffline: false};
+            expect(mockAddBreadcrumb.mock.calls.every(([{message}]) => message === '[MFA] Transition')).toBe(true);
+            expect(breadcrumbs).toEqual([
+                {...shared, from: MFA_STATE.CLOSED, to: MFA_STATE.VALIDATING_DEVICE, event: 'INIT'},
+                {...shared, from: MFA_STATE.VALIDATING_DEVICE, to: MFA_STATE.DECIDING_REGISTRATION, event: 'xstate.done.actor.validateDevice'},
+                {...shared, from: MFA_STATE.DECIDING_REGISTRATION, to: MFA_STATE.SIGNING_CHALLENGE, event: 'xstate.done.actor.loadRegistrationState'},
+                {...shared, from: MFA_STATE.SIGNING_CHALLENGE, to: MFA_STATE.AWAITING_RESULT, event: 'xstate.done.actor.authorize'},
+                {
+                    ...shared,
+                    level: 'error',
+                    from: MFA_STATE.AWAITING_RESULT,
+                    to: MFA_STATE.FINALIZING_OUTCOME,
+                    event: 'xstate.done.actor.executeScenarioAction',
+                    reason: MFA_TEST_SCENARIO_ACTION_ERROR.reason,
+                    httpStatusCode: MFA_TEST_SCENARIO_ACTION_ERROR.httpStatusCode,
+                },
+            ]);
+
+            actor.stop();
+        });
+
+        it('names a timer by its delay alone', () => {
+            // Given the scenario action is out
+            const clock = new SimulatedClock();
+            const actor = startPendingFlowActor({inspect: createFlowRecorder(), clock});
+            for (const event of [...START_EVENTS, SIGNED_EVENT]) {
+                actor.send(event);
+            }
+
+            // When its request timeout passes
+            clock.increment(CONST.MULTIFACTOR_AUTHENTICATION.REQUEST_TIMEOUT_MS);
+
+            // Then the event says which timer it was, without the path of the state, which `from` already gives
+            expect(getBreadcrumbs().at(-1)).toMatchObject({from: MFA_STATE.AWAITING_RESULT, event: 'xstate.after.requestTimeout'});
+
+            actor.stop();
+        });
+
+        it("marks a step that threw as an error, without the exception's message", () => {
+            // Given a step that throws an exception whose message holds private data
+            const {actor} = startRecordedFlow([createInitEvent(), {type: actorErrorEventType('validateDevice'), actorId: 'validateDevice', error: new Error('private-marker')}]);
+
+            // When its breadcrumb is read back
+            const breadcrumb = getBreadcrumbs().at(-1);
+
+            // Then it tells an exception from an expected failure and keeps the message out of Sentry
+            expect(breadcrumb).toMatchObject({level: 'error', reason: REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION});
+            expect(JSON.stringify(breadcrumb)).not.toContain('private-marker');
+
+            actor.stop();
+        });
+
+        it('shows both results of a cancel that races the scenario action', () => {
+            // Given a confirmed cancel next to a scenario action that is already out
+            const {actor, sendAll} = startRecordedFlow([...START_EVENTS, SIGNED_EVENT, {type: 'REQUEST_CANCEL'}, {type: 'CONFIRM_CANCEL'}]);
+            mockAddBreadcrumb.mockClear();
+
+            // When the action fails and the cancel then returns
+            sendAll([FAILED_EVENT, createActorDoneEvent('cancelScenario', MFA_TEST_CANCEL_ERROR)]);
+
+            // Then the held result is visible although the flow didn't move, and the cancel is no error, since the user asked for it
+            expect(getBreadcrumbs()).toEqual([
+                expect.objectContaining({level: 'error', from: MFA_STATE.CANCELLING_IN_FLIGHT, to: MFA_STATE.CANCELLING_IN_FLIGHT, reason: MFA_TEST_SCENARIO_ACTION_ERROR.reason}),
+                expect.objectContaining({level: 'info', from: MFA_STATE.CANCELLING_IN_FLIGHT, to: MFA_STATE.FINALIZING_OUTCOME, reason: MFA_TEST_CANCEL_ERROR.reason}),
+            ]);
+
+            actor.stop();
+        });
+
+        it('shows the cancel dialog opening and closing', () => {
+            // Given a flow on its device check
+            const {actor, sendAll} = startRecordedFlow([createInitEvent()]);
+            mockAddBreadcrumb.mockClear();
+
+            // When the user opens the dialog and changes their mind
+            sendAll([{type: 'REQUEST_CANCEL'}, {type: 'DISMISS_CANCEL'}]);
+
+            // Then both are in the trail, because the step alone doesn't show them
+            expect(getBreadcrumbs().map(({event}) => event)).toEqual(['REQUEST_CANCEL', 'DISMISS_CANCEL']);
+
+            actor.stop();
+        });
+
+        it('shows a network change only while the flow depends on the network', () => {
+            // Given a flow on its device check, which works offline
+            const {actor, sendAll} = startRecordedFlow([createInitEvent()]);
+            mockAddBreadcrumb.mockClear();
+
+            // When the network drops and returns
+            sendAll([{type: 'NETWORK_OFFLINE'}, {type: 'NETWORK_ONLINE'}]);
+
+            // Then the trail stays clean, since nothing was affected
+            expect(getBreadcrumbs()).toEqual([]);
+
+            // When the same happens with the scenario action out
+            sendAll([...START_EVENTS.slice(1), SIGNED_EVENT]);
+            mockAddBreadcrumb.mockClear();
+            sendAll([{type: 'NETWORK_OFFLINE'}, {type: 'NETWORK_ONLINE'}]);
+
+            // Then both changes are visible, because they can explain a lost answer
+            expect(getBreadcrumbs()).toEqual([
+                expect.objectContaining({from: MFA_STATE.AWAITING_RESULT, to: MFA_STATE.AWAITING_RESULT, event: 'NETWORK_OFFLINE', isOffline: true}),
+                expect.objectContaining({from: MFA_STATE.AWAITING_RESULT, to: MFA_STATE.AWAITING_RESULT, event: 'NETWORK_ONLINE', isOffline: false}),
+            ]);
+
+            actor.stop();
+        });
+
+        it('limits the breadcrumbs of a flapping network, but not of the steps', () => {
+            // Given the scenario action is out
+            const {actor, sendAll} = startRecordedFlow([...START_EVENTS, SIGNED_EVENT]);
+            mockAddBreadcrumb.mockClear();
+
+            // When the network flaps more often than the limit allows and the action then fails
+            const flaps = Array.from({length: MAX_NETWORK_BREADCRUMBS}, (): MfaMachineEvent[] => [{type: 'NETWORK_OFFLINE'}, {type: 'NETWORK_ONLINE'}]).flat();
+            sendAll([...flaps, FAILED_EVENT]);
+
+            // Then the flaps stop at the limit and the step still gets its breadcrumb, because Sentry keeps only the latest ones
+            expect(getBreadcrumbs()).toHaveLength(MAX_NETWORK_BREADCRUMBS + 1);
+            expect(getBreadcrumbs().at(-1)).toMatchObject({level: 'error', to: MFA_STATE.FINALIZING_OUTCOME});
 
             actor.stop();
         });

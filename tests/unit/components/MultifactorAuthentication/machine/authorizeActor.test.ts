@@ -3,7 +3,6 @@ import createActors from '@components/MultifactorAuthentication/machine/mfaActor
 import type {AuthorizeInput, ExecuteScenarioActionInput} from '@components/MultifactorAuthentication/machine/types';
 import type * as BreadcrumbsModule from '@components/MultifactorAuthentication/observability/breadcrumbs';
 
-import NATIVE_BIOMETRICS_HSM_VALUES from '@libs/MultifactorAuthentication/NativeBiometricsHSM/VALUES';
 import {createLocalMFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
 
 import {requestAuthorizationChallenge} from '@userActions/MultifactorAuthentication';
@@ -290,34 +289,13 @@ describe('authorize actor', () => {
         expect(snapshot.output).toEqual({success: true, signedChallenge: MFA_TEST_SIGNED_CHALLENGE, authenticationMethod: MFA_TEST_AUTH_METHOD});
     });
 
-    it('records a breadcrumb for the challenge request and the ceremony outcome', async () => {
-        // Given the ceremony succeeds with Face ID
-        const nativeAuthenticationMethod = NATIVE_BIOMETRICS_HSM_VALUES.AUTH_TYPE.FACE_ID;
-        mockAuthorize.mockResolvedValue({
-            success: true,
-            signedChallenge: MFA_TEST_SIGNED_CHALLENGE,
-            authenticationMethod: {
-                code: nativeAuthenticationMethod.CODE,
-                name: nativeAuthenticationMethod.NAME,
-                marqetaValue: nativeAuthenticationMethod.MARQETA_VALUE,
-            },
-        });
-
+    it('records a breadcrumb once the challenge arrives', async () => {
+        // Given the challenge request and ceremony both succeed
         // When the authorize actor runs
         await runAuthorizeActor();
 
-        // Then both steps leave breadcrumbs with the legacy labels, so existing telemetry keeps tracing the ceremony
-        expect(mockAddMFABreadcrumb).toHaveBeenCalledWith('Authorization challenge received');
-        expect(mockAddMFABreadcrumb).toHaveBeenCalledWith('Biometric authorization completed', {success: true, authMethod: nativeAuthenticationMethod.CODE}, 'info');
-    });
-
-    it('records a warning breadcrumb when a recoverable failure resets the local credential', async () => {
-        const recoverableError = createLocalMFAError(REASON.LOCAL_ERRORS.HSM.NO_MATCHING_LOCAL_CREDENTIAL, 'No matching local credential');
-        mockAuthorize.mockResolvedValue({success: false, error: recoverableError});
-
-        await runAuthorizeActor();
-
-        expect(mockAddMFABreadcrumb).toHaveBeenCalledWith('Authorization key reset', recoverableError, 'warning');
+        // Then it is the actor's only breadcrumb, since the flow recorder sees everything but the moment between the challenge and the ceremony
+        expect(mockAddMFABreadcrumb.mock.calls).toEqual([['Authorization challenge received']]);
     });
 });
 
@@ -361,13 +339,5 @@ describe('executeScenarioAction actor', () => {
 
         // Then the failure is passed on unchanged, so the outcome screen can show the real reason
         expect(snapshot.output).toEqual({success: false, error: scenarioError});
-    });
-
-    it('records a breadcrumb for the scenario action', async () => {
-        // When the scenario action actor runs
-        await runExecuteScenarioActionActor();
-
-        // Then a breadcrumb records the result, so telemetry can tell a failed ceremony from a failed backend action
-        expect(mockAddMFABreadcrumb).toHaveBeenCalledWith('Scenario action completed', {success: true}, 'info');
     });
 });

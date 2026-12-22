@@ -1,5 +1,4 @@
 import {getScenarioConfig} from '@components/MultifactorAuthentication/config';
-import type * as BreadcrumbsModule from '@components/MultifactorAuthentication/observability/breadcrumbs';
 
 import type {MFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import {createLocalMFAError, createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
@@ -45,17 +44,6 @@ jest.mock('@userActions/MultifactorAuthentication', () => ({
     ...jest.requireActual<typeof MultifactorAuthenticationActions>('@userActions/MultifactorAuthentication'),
     clearLocalMFAPublicKeyList: jest.fn(),
 }));
-
-const mockAddMFABreadcrumb = jest.fn<void, Parameters<typeof BreadcrumbsModule.default>>();
-
-jest.mock('@components/MultifactorAuthentication/observability/breadcrumbs', () => {
-    const actual = jest.requireActual<typeof BreadcrumbsModule>('@components/MultifactorAuthentication/observability/breadcrumbs');
-    return {
-        __esModule: true,
-        ...actual,
-        default: (...args: Parameters<typeof BreadcrumbsModule.default>) => mockAddMFABreadcrumb(...args),
-    };
-});
 
 const MFA_STATE = CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE;
 const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
@@ -161,9 +149,6 @@ const RECOVERABLE_CASES = RECOVERABLE_STEPS.flatMap((step) => step.recoverableEr
 describe('MFA recovery', () => {
     let runAfterTransitionSpy: jest.SpyInstance;
 
-    /** The recovery breadcrumbs so far; each one is a recovery that started. */
-    const recoveryBreadcrumbs = () => mockAddMFABreadcrumb.mock.calls.filter(([message]) => message === 'Recovery started');
-
     beforeEach(() => {
         jest.clearAllMocks();
         runAfterTransitionSpy = jest.spyOn(Navigation, 'runAfterTransition').mockReturnValue({cancel: () => {}});
@@ -180,11 +165,10 @@ describe('MFA recovery', () => {
         // When it fails in a way a fresh registration can fix
         step.sendFailure(actor, error);
 
-        // Then the flow asks for a new code on the validate-code screen and leaves a breadcrumb with the step and the reason
+        // Then the flow asks for a new code on the validate-code screen
         expect(actor.getSnapshot().matches(AWAITING_CODE_INPUT)).toBe(true);
         expect(requestValidateCodeActionMock).toHaveBeenCalledTimes(1);
         expect(runAfterTransitionSpy).toHaveBeenCalledTimes(1);
-        expect(recoveryBreadcrumbs()).toEqual([['Recovery started', {reason: error.reason, step: step.name}, 'warning']]);
 
         actor.stop();
     });
@@ -251,7 +235,6 @@ describe('MFA recovery', () => {
         expect(result.context.error).toBe(MFA_TEST_REGISTRATION_REQUIRED_ERROR);
         expect(result.context.recoveredFrom).toBe(recoveredFrom);
         expect(requestValidateCodeActionMock).not.toHaveBeenCalled();
-        expect(recoveryBreadcrumbs()).toHaveLength(0);
 
         actor.stop();
     });
@@ -338,7 +321,6 @@ describe('MFA recovery', () => {
             const result = actor.getSnapshot();
             expect(result.matches(AWAITING_CODE_INPUT)).toBe(true);
             expect(requestValidateCodeActionMock).toHaveBeenCalledTimes(1);
-            expect(recoveryBreadcrumbs()).toEqual([['Recovery started', recoveredFrom, 'warning']]);
             expect(result.context).toMatchObject({registrationChallenge: undefined, registrationKeyInfo: undefined, recoveryAttempts: 1, recoveredFrom});
 
             // And the server key list stays, because the key never got registered
@@ -510,7 +492,6 @@ describe('MFA recovery', () => {
             expect(actor.getSnapshot().context.recoveryAttempts).toBe(0);
             expect(requestValidateCodeActionMock).not.toHaveBeenCalled();
             expect(clearLocalMFAPublicKeyListMock).not.toHaveBeenCalled();
-            expect(recoveryBreadcrumbs()).toHaveLength(0);
 
             // When the deny comes back
             const denied = createMFAErrorFromApiResponse(200, REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, undefined);
