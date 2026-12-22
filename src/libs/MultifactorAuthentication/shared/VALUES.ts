@@ -242,7 +242,7 @@ const ROUTINE_FAILURES = new Set<ReasonValue>([
 ]);
 
 /** Non-error flow outcomes that are not MFA successes but represent valid, expected terminal states (e.g. user-initiated deny). Logged at 'info' level. */
-const ALTERNATIVE_OUTCOMES = new Set<ReasonValue>([REASON.FLOW_OUTCOMES.TRANSACTION_DENIED]);
+const ALTERNATIVE_OUTCOMES = new Set<ReasonValue>([REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, REASON.FLOW_OUTCOMES.FRAUD_REPORTED]);
 
 /**
  * Local credential failures that confirm the device credential is unusable, so it should be deleted
@@ -279,6 +279,7 @@ const ANOMALOUS_FAILURES = new Set<ReasonValue>([
     REASON.LOCAL_ERRORS.UNRECOGNIZED,
     REASON.LOCAL_ERRORS.SIGNATURE_MISSING,
     REASON.LOCAL_ERRORS.LOCAL_CREDENTIAL_UPDATE_FAILED,
+    REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
     REASON.LOCAL_ERRORS.WEBAUTHN.INVALID_STATE,
     REASON.LOCAL_ERRORS.WEBAUTHN.SECURITY_ERROR,
     REASON.LOCAL_ERRORS.WEBAUTHN.CONSTRAINT_ERROR,

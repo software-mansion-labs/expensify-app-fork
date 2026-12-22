@@ -108,6 +108,7 @@ const REREGISTRATION_EVENTS: MfaMachineEvent[] = [
 
 const AUTHORIZE_SUCCESS_EVENT = createActorDoneEvent('authorize', {success: true, signedChallenge: MFA_TEST_SIGNED_CHALLENGE, authenticationMethod: MFA_TEST_AUTH_METHOD});
 
+const LOST_CHALLENGE_EVENT = createActorDoneEvent('authorize', {success: false, error: MFA_TEST_LOST_ANSWER_ERROR});
 const LOST_SCENARIO_ACTION_EVENT = createActorDoneEvent('executeScenarioAction', {success: false, error: MFA_TEST_LOST_ANSWER_ERROR});
 /** Ends the pause before a lost scenario action is re-sent. XState raises it from a timer, so the UI walk waits it out. */
 const RESEND_PAUSE_OVER_EVENT = {type: `${DELAYED_EVENT_PREFIX}.retryDelay.${MFA_STATE.AWAITING_RESEND}`} as const;
@@ -273,7 +274,7 @@ const DRIVING_JOURNEYS: DrivingJourney[] = [
         ],
         endState: `${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.PROMPT}.${MFA_STATE.AUTHORIZING}`,
     },
-    // The generated paths offer one authorization failure, which isn't a lost answer, so this journey drives
+    // The generated paths the UI walk drives leave lost answers out (see `JOURNEY_ONLY_ACTOR_EVENTS`), so this journey drives
     // the pause before a lost challenge is requested again. Leaving the pause needs a timer, so it ends there.
     {
         description: 'the lost-challenge journey pauses before requesting the challenge again',
@@ -281,7 +282,7 @@ const DRIVING_JOURNEYS: DrivingJourney[] = [
             createInitEvent(),
             createActorDoneEvent('validateDevice', {success: true}),
             createActorDoneEvent('loadRegistrationState', {hasServerCredentials: false, hasLocalCredentials: true, hasEverAcceptedSoftPrompt: true}),
-            createActorDoneEvent('authorize', {success: false, error: MFA_TEST_LOST_ANSWER_ERROR}),
+            LOST_CHALLENGE_EVENT,
         ],
         endState: `${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.PROMPT}.${MFA_STATE.AUTHORIZING}.${MFA_STATE.AWAITING_CHALLENGE_RETRY}`,
     },
@@ -466,7 +467,7 @@ const DRIVING_JOURNEYS: DrivingJourney[] = [
         ],
         endState: MFA_STATE.CLOSING,
     },
-    // A lost answer depends on the per-request resend counter, so the generated paths never reach it. These journeys drive it.
+    // The generated paths the UI walk drives leave lost answers out (see `JOURNEY_ONLY_ACTOR_EVENTS`), so these journeys drive them.
     {
         description: 'the lost-answer journey re-sends the scenario action once and lands on its outcome',
         events: [
@@ -547,6 +548,12 @@ const DRIVING_JOURNEYS: DrivingJourney[] = [
  */
 const UNWALKED_EVENT_TYPES = ['NETWORK_OFFLINE', 'NETWORK_ONLINE'] as const satisfies ReadonlyArray<MfaEvent['type']>;
 
+/**
+ * Actor results left out of the generated paths the UI walk drives. Every lost answer is followed by a real pause the walk
+ * has to wait out, so only the driving journeys cover them in the UI, and the machine-only paths still traverse them.
+ */
+const JOURNEY_ONLY_ACTOR_EVENTS: ReadonlySet<MfaMachineEvent> = new Set<MfaMachineEvent>([LOST_CHALLENGE_EVENT, LOST_SCENARIO_ACTION_EVENT]);
+
 type MfaEventFixtures = {
     readonly [Type in MfaEvent['type']]: readonly [Extract<MfaEvent, {type: Type}>, ...Array<Extract<MfaEvent, {type: Type}>>];
 };
@@ -610,16 +617,22 @@ const MFA_ACTOR_EVENT_FIXTURES = {
     ),
     createCredential: createActorEvents('createCredential', {success: true, keyInfo: MFA_TEST_KEY_INFO}, {success: false, error: MFA_TEST_CREDENTIAL_CREATION_ERROR}),
     registerCredential: createActorEvents('registerCredential', {success: true}, {success: false, error: MFA_TEST_CREDENTIAL_REGISTRATION_ERROR}),
-    // Deliberately two variants: every authorization failure reason that doesn't recover routes through
-    // the same branch and renders the same generic screen, so a third fixture would only multiply walked
-    // paths without adding coverage. `authorizationTransition.test.ts` pins the individual reasons by
+    // Deliberately one ordinary failure next to the lost answer: every other authorization failure reason that
+    // doesn't recover routes through the same branch and renders the same generic screen, so another fixture
+    // would only multiply walked paths without adding coverage. `authorizationTransition.test.ts` pins the individual reasons by
     // hand instead, and the recovery journeys above cover the ones that recover.
-    authorize: createActorEvents(
-        'authorize',
-        {success: true, signedChallenge: MFA_TEST_SIGNED_CHALLENGE, authenticationMethod: MFA_TEST_AUTH_METHOD},
-        {success: false, error: MFA_TEST_AUTHORIZATION_ORDINARY_ERROR},
-    ),
-    executeScenarioAction: createActorEvents('executeScenarioAction', {success: true, scenarioResponse: MFA_TEST_SCENARIO_RESPONSE}, {success: false, error: MFA_TEST_SCENARIO_ACTION_ERROR}),
+    authorize: [
+        ...createActorEvents(
+            'authorize',
+            {success: true, signedChallenge: MFA_TEST_SIGNED_CHALLENGE, authenticationMethod: MFA_TEST_AUTH_METHOD},
+            {success: false, error: MFA_TEST_AUTHORIZATION_ORDINARY_ERROR},
+        ),
+        LOST_CHALLENGE_EVENT,
+    ],
+    executeScenarioAction: [
+        ...createActorEvents('executeScenarioAction', {success: true, scenarioResponse: MFA_TEST_SCENARIO_RESPONSE}, {success: false, error: MFA_TEST_SCENARIO_ACTION_ERROR}),
+        LOST_SCENARIO_ACTION_EVENT,
+    ],
     // SKIP_OUTCOME_SCREEN routes to `closing` instead of an outcome screen, so both variants need a
     // graph branch for the walk to reach both endpoints.
     finalizeOutcome: createActorEvents('finalizeOutcome', MFA_TEST_FINALIZE_OUTCOME_SHOW_SCREEN, {callbackResponse: CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SKIP_OUTCOME_SCREEN}),
@@ -691,7 +704,7 @@ function getTraversalEvents(snapshot: MfaSnapshot): MfaMachineEvent[] {
 
 /** Supplies the traversal events of the state without the ones the UI walk leaves to the driving journeys. */
 function getWalkableTraversalEvents(snapshot: MfaSnapshot): MfaMachineEvent[] {
-    return getTraversalEvents(snapshot).filter((event) => !UNWALKED_EVENT_TYPES.some((type) => type === event.type));
+    return getTraversalEvents(snapshot).filter((event) => !UNWALKED_EVENT_TYPES.some((type) => type === event.type) && !JOURNEY_ONLY_ACTOR_EVENTS.has(event));
 }
 
 /**
@@ -735,7 +748,7 @@ function getDrivingJourneyPaths() {
  * `everyStateReachable.test.ts` checks stable-state reachability over the unfiltered graph, while
  * the walk-coverage guard in `viewMatchesMachine.test.tsx` catches a state that loses every
  * UI-drivable route. `path.test` skips framework steps without an executor, such as `xstate.init`.
- * The generated paths here leave out `UNWALKED_EVENT_TYPES`.
+ * The generated paths here leave out `UNWALKED_EVENT_TYPES` and `JOURNEY_ONLY_ACTOR_EVENTS`.
  */
 function getWalkedPaths() {
     const coveragePaths = mfaTestModel.getPaths(() => getShortestPaths(mfaMachineWithLifecycleEvents, {events: getWalkableTraversalEvents, serializeState: serializeMfaSnapshot}));

@@ -1,18 +1,29 @@
 import type {MFARegistrationStateSnapshot} from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';
 import trackMFAFlowOutcome from '@components/MultifactorAuthentication/observability/trackMFAFlowOutcome';
 
-import {createLocalMFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
+import {PASSKEY_AUTH_TYPE} from '@libs/MultifactorAuthentication/Passkeys/VALUES';
+import {createLocalMFAError, createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
+import type {MultifactorAuthenticationReason} from '@libs/MultifactorAuthentication/shared/types';
+import forwardLogsToSentry from '@libs/telemetry/forwardLogsToSentry';
 
 import CONST from '@src/CONST';
 
-jest.mock('@sentry/react-native', () => ({captureMessage: jest.fn()}));
+jest.mock('@sentry/react-native', () => ({
+    captureMessage: jest.fn(),
+    addBreadcrumb: jest.fn(),
+    logger: {debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn()},
+}));
 jest.mock('@libs/Log', () => ({__esModule: true, default: {info: jest.fn(), warn: jest.fn()}}));
+
+type LogMock = jest.Mock<void, [message: string, parameters: Record<string, unknown>]>;
 
 // Read back through `requireMock` rather than off the imported modules: the mock factories are hoisted
 // above every `const` in this file, and property-typed handles keep the assertions out of
 // `@typescript-eslint/unbound-method`'s way.
-const {captureMessage: mockCaptureMessage} = jest.requireMock<{captureMessage: jest.Mock}>('@sentry/react-native');
-const {info: mockLogInfo, warn: mockLogWarn} = jest.requireMock<{default: {info: jest.Mock; warn: jest.Mock}}>('@libs/Log').default;
+const {captureMessage: mockCaptureMessage, logger: mockSentryLogger} = jest.requireMock<{captureMessage: jest.Mock; logger: {warn: LogMock}}>('@sentry/react-native');
+const {info: mockLogInfo, warn: mockLogWarn} = jest.requireMock<{default: {info: jest.Mock<void, [message: string, sendNow: boolean, parameters: Record<string, unknown>]>; warn: LogMock}}>(
+    '@libs/Log',
+).default;
 
 const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
 const RESEND_REASON = CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON;
@@ -45,6 +56,18 @@ function buildContext(overrides: Partial<FlowOutcomeContext> = {}): FlowOutcomeC
         ...overrides,
     };
 }
+
+type ReasonTree = {[key: string]: MultifactorAuthenticationReason | ReasonTree};
+
+function getAllReasons(tree: ReasonTree): MultifactorAuthenticationReason[] {
+    return Object.values(tree).flatMap((value) => (typeof value === 'string' ? [value] : getAllReasons(value)));
+}
+
+const FAILURE_CLASSES = [
+    {classification: 'routine', reasons: CONST.MULTIFACTOR_AUTHENTICATION.ROUTINE_FAILURES, isSentryIssue: false},
+    {classification: 'alternative_outcome', reasons: CONST.MULTIFACTOR_AUTHENTICATION.ALTERNATIVE_OUTCOMES, isSentryIssue: false},
+    {classification: 'anomalous', reasons: CONST.MULTIFACTOR_AUTHENTICATION.ANOMALOUS_FAILURES, isSentryIssue: true},
+];
 
 /** Every argument the tracker handed to Sentry and to the logger during one call, flattened for a single containment check. */
 function everythingReported(): string {
@@ -157,6 +180,112 @@ describe('trackMFAFlowOutcome', () => {
 
         // Then the error event says so, because neither is expected in a healthy flow
         expect(mockCaptureMessage).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({extra: expect.objectContaining({failureClassification: 'anomalous'})}));
+    });
+
+    it.each(getAllReasons(REASON))('gives "%s" one class, one log level and at most one Sentry issue', (reason) => {
+        // Given a flow that failed with a reason, which must belong to exactly one class so its level isn't an accident
+        const [failureClass, ...otherClasses] = FAILURE_CLASSES.filter(({reasons}) => reasons.has(reason));
+        expect(failureClass).toBeDefined();
+        expect(otherClasses).toEqual([]);
+
+        // When its outcome is tracked
+        trackMFAFlowOutcome(buildContext({isSuccessful: false, error: createLocalMFAError(reason, 'failed')}));
+
+        // Then only a class that means a bug opens a Sentry issue, so expected failures don't drown the real ones
+        const issueCount = failureClass?.isSentryIssue ? 1 : 0;
+        expect(mockCaptureMessage).toHaveBeenCalledTimes(issueCount);
+        expect(mockLogWarn).toHaveBeenCalledTimes(issueCount);
+        expect(mockLogInfo).toHaveBeenCalledTimes(1 - issueCount);
+        expect(everythingReported()).toContain(`"failureClassification":"${failureClass?.classification}"`);
+    });
+
+    it.each([
+        {description: 'a failed wallet provisioning', reason: REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, classification: 'anomalous'},
+        {description: 'a reported fraud', reason: REASON.FLOW_OUTCOMES.FRAUD_REPORTED, classification: 'alternative_outcome'},
+    ])('classifies $description as $classification', ({reason, classification}) => {
+        // Given a flow that ended with a reason that used to have no class
+        const context = buildContext({isSuccessful: false, error: createLocalMFAError(reason, 'ended')});
+
+        // When its outcome is tracked
+        trackMFAFlowOutcome(context);
+
+        // Then the outcome names the class, because an unclassified failure can't be told apart from a forgotten one
+        expect(everythingReported()).toContain(`"failureClassification":"${classification}"`);
+    });
+
+    it('delivers every outcome field to the log line, to Sentry logs as a scalar and to the Sentry event', () => {
+        // Given a failed flow with every field set, each next to the attributes it must arrive as. The `satisfies` makes a new
+        // field fail compilation until its attributes are listed here.
+        const context = {
+            isSuccessful: false,
+            scenario: CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.REVEAL_PIN,
+            scenarioResponse: {httpStatusCode: 403, reason: REASON.CLIENT_ERRORS.UNRECOGNIZED, message: 'reveal refused', body: SECRET_BODY},
+            error: createMFAErrorFromApiResponse(500, REASON.SERVER_ERRORS.UNRECOGNIZED, 'server failed'),
+            authenticationMethod: PASSKEY_AUTH_TYPE.NAME,
+            isRegistrationComplete: true,
+            isAuthorizationComplete: true,
+            softPromptApproved: true,
+            recoveryAttempts: 1,
+            recoveredFrom: RECOVERED_FROM,
+            challengeRetries: 2,
+            resendReasons: [RESEND_REASON.TIMEOUT],
+            userRetries: 3,
+            startState: {hasServerCredentials: false, hasLocalCredentials: true, hasEverAcceptedSoftPrompt: false},
+            endState: {hasServerCredentials: true, hasLocalCredentials: false, hasEverAcceptedSoftPrompt: true},
+        } satisfies FlowOutcomeContext;
+        const attributesByField = {
+            isSuccessful: [['mfa.isSuccessful', false]],
+            scenario: [['mfa.scenario', context.scenario]],
+            scenarioResponse: [
+                ['mfa.scenarioResponse.httpStatusCode', 403],
+                ['mfa.scenarioResponse.reason', REASON.CLIENT_ERRORS.UNRECOGNIZED],
+                ['mfa.scenarioResponse.message', 'reveal refused'],
+            ],
+            error: [
+                ['mfa.error.httpStatusCode', 500],
+                ['mfa.error.reason', REASON.SERVER_ERRORS.UNRECOGNIZED],
+                ['mfa.error.message', 'server failed'],
+                ['mfa.failureClassification', 'anomalous'],
+            ],
+            authenticationMethod: [['mfa.authenticationMethod', PASSKEY_AUTH_TYPE.NAME]],
+            isRegistrationComplete: [['mfa.isRegistrationComplete', true]],
+            isAuthorizationComplete: [['mfa.isAuthorizationComplete', true]],
+            softPromptApproved: [['mfa.softPromptApproved', true]],
+            recoveryAttempts: [['mfa.recoveryAttempts', 1]],
+            recoveredFrom: [
+                ['mfa.recoveredFrom.reason', RECOVERED_FROM.reason],
+                ['mfa.recoveredFrom.step', RECOVERED_FROM.step],
+            ],
+            challengeRetries: [['mfa.challengeRetries', 2]],
+            resendReasons: [['mfa.resendReasons', [RESEND_REASON.TIMEOUT]]],
+            userRetries: [['mfa.userRetries', 3]],
+            startState: [
+                ['mfa.startState.hasServerCredentials', false],
+                ['mfa.startState.hasLocalCredentials', true],
+                ['mfa.startState.hasEverAcceptedSoftPrompt', false],
+            ],
+            endState: [
+                ['mfa.endState.hasServerCredentials', true],
+                ['mfa.endState.hasLocalCredentials', false],
+                ['mfa.endState.hasEverAcceptedSoftPrompt', true],
+            ],
+        } satisfies Record<keyof FlowOutcomeContext, Array<[attribute: string, value: unknown]>>;
+
+        // When its outcome is tracked and the log line goes through the real forwarding to Sentry
+        trackMFAFlowOutcome(context);
+        const [message, parameters] = mockLogWarn.mock.calls.at(0) ?? [];
+        forwardLogsToSentry(JSON.stringify([{message: `[warn] ${message}`, parameters}]));
+
+        // Then Sentry logs get every attribute, because the dashboard can only query what arrives there
+        const [, forwardedAttributes = {}] = mockSentryLogger.warn.mock.calls.at(0) ?? [];
+        expect(forwardedAttributes).toEqual(Object.fromEntries(Object.values(attributesByField).flat()));
+
+        // And each one is a scalar, since Sentry can't filter by an array. `resendReasons` is the one known exception.
+        const nonScalarAttributes = Object.keys(forwardedAttributes).filter((attribute) => typeof forwardedAttributes[attribute] === 'object');
+        expect(nonScalarAttributes).toEqual(['mfa.resendReasons']);
+
+        // And the Sentry event carries the same fields, so an issue can be read without looking up its log line
+        expect(mockCaptureMessage).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({extra: parameters?.mfa}));
     });
 
     it('keeps the body out of the fallback log when reporting itself throws', () => {
