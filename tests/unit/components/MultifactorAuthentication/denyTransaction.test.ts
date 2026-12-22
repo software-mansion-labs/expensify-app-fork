@@ -333,7 +333,7 @@ describe('denyTransaction', () => {
             expect(await isLocalDecisionKept()).toBe(false);
         });
 
-        it('forgets the local decision of a deny sent without waiting once its request times out', async () => {
+        it('forgets the local decision of a deny sent without waiting once its request times out, and logs it', async () => {
             // Given a cleanup deny hangs
             makeRequestMock.mockReturnValueOnce(HANGING);
 
@@ -341,9 +341,12 @@ describe('denyTransaction', () => {
             fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID});
             await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_REQUEST_TIMEOUT_MS);
 
-            // Then the Review can come back while the transaction is still pending
+            // Then the Review can come back while the transaction is still pending, and the log says why
             expect(makeRequestMock).toHaveBeenCalledTimes(1);
             expect(await isLocalDecisionKept()).toBe(false);
+            expect(getLostDenyLogs()).toEqual([
+                ['[MFA] Deny answer lost', false, {mfa: {transactionID: TRANSACTION_ID, isResent: false, hasTimedOut: true, reason: REASON.LOCAL_ERRORS.NO_RESPONSE}}],
+            ]);
         });
     });
 

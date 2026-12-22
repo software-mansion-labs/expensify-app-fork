@@ -522,12 +522,12 @@ async function denyTransaction({transactionID}: DenyTransactionParams) {
  * transaction is pending.
  */
 async function fireAndForgetDenyTransaction({transactionID}: DenyTransactionParams) {
-    sendDenyTransaction({transactionID}).then(({response}) => {
-        if (response.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
-            return;
-        }
-        forgetLocallyProcessed3DSTransactionReview(transactionID);
-    });
+    const {response, hasTimedOut} = await sendDenyTransaction({transactionID});
+    if (response.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
+        return;
+    }
+    forgetLocallyProcessed3DSTransactionReview(transactionID);
+    Log.info('[MFA] Deny answer lost', false, {mfa: {transactionID, isResent: false, hasTimedOut, reason: response.reason}});
 }
 
 /** Asks the server whether the transaction still awaits fraud review. The response also refreshes the queue in Onyx */

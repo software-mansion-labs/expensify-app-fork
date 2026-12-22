@@ -55,9 +55,8 @@ describe('actions/MultifactorAuthentication', () => {
 
     it('logs an unexpected exception by its name, without its text', async () => {
         // Given a PIN reveal that throws an error quoting the PIN
-        const pinMarker = 'pin-4321';
         const logSpy = jest.spyOn(Log, 'hmmm').mockImplementation(() => {});
-        mockMakeRequestWithSideEffects.mockRejectedValue(new TypeError(`Cannot read ${pinMarker}`));
+        mockMakeRequestWithSideEffects.mockRejectedValue(new TypeError('Cannot read pin-4321'));
 
         // When the reveal fails
         await revealPINForCard({
@@ -68,7 +67,6 @@ describe('actions/MultifactorAuthentication', () => {
 
         // Then the line has the prefix and the key that reach Sentry, and the text of the error is left out because it can hold user data
         expect(logSpy.mock.calls).toEqual([['[MFA] Failed to reveal PIN for card', {mfa: {errorName: 'TypeError', errorCode: undefined}}]]);
-        expect(JSON.stringify(logSpy.mock.calls)).not.toContain(pinMarker);
         logSpy.mockRestore();
     });
 });

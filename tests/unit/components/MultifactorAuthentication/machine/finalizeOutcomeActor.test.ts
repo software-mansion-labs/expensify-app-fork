@@ -6,6 +6,7 @@ import {createLocalMFAError, createMFAErrorFromApiResponse} from '@libs/Multifac
 import CONST from '@src/CONST';
 
 import {MFA_TEST_SCENARIO_RESPONSE} from 'tests/utils/mfa/flowFixtures';
+import formatForSecretSearch from 'tests/utils/mfa/formatForSecretSearch';
 import {createActor, waitFor} from 'xstate';
 
 const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
@@ -107,6 +108,6 @@ describe('finalizeOutcome actor', () => {
         // Then Sentry learns what kind of exception it was and nothing it said
         expect(mockAddMFABreadcrumb).toHaveBeenCalledTimes(1);
         expect(mockAddMFABreadcrumb).toHaveBeenCalledWith('Scenario callback threw', expect.objectContaining({errorName: 'TypeError'}), 'error');
-        expect(JSON.stringify(mockAddMFABreadcrumb.mock.calls)).not.toContain('private-marker');
+        expect(formatForSecretSearch(mockAddMFABreadcrumb.mock.calls)).not.toContain('private-marker');
     });
 });

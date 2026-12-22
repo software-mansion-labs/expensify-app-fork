@@ -1,6 +1,7 @@
 /**
  * Telemetry of the MFA flow. The recorder watches the machine through XState's `inspect`, so the machine itself knows nothing
- * about logs or Sentry, and every flow that starts reports exactly one outcome no matter how it ends.
+ * about logs or Sentry, and every way out of a started flow reports exactly one outcome. Only a flow cut off without a new
+ * snapshot has none: when the app is killed, or when an exception inside a transition stops the machine.
  */
 import captureRegistrationState from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';
 import type {MFARegistrationStateSnapshot} from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';

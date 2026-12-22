@@ -24,6 +24,7 @@ import createInitEvent, {
     MFA_TEST_VALIDATE_CODE,
 } from 'tests/utils/mfa/flowFixtures';
 import {actorErrorEventType, createActorDoneEvent} from 'tests/utils/mfa/flowPaths';
+import formatForSecretSearch from 'tests/utils/mfa/formatForSecretSearch';
 import startPendingFlowActor from 'tests/utils/mfa/startPendingFlowActor';
 import waitForBatchedUpdates from 'tests/utils/waitForBatchedUpdates';
 import {SimulatedClock} from 'xstate';
@@ -190,7 +191,7 @@ describe('createFlowRecorder', () => {
             // Then only the exception's name leaves the app
             expect(getOutcomes()).toHaveLength(1);
             expect(getOutcomes().at(0)?.data).toMatchObject({error: {message: 'Device check threw: TypeError'}});
-            expect(JSON.stringify([mockLog.info.mock.calls, mockLog.warn.mock.calls])).not.toContain('private-marker');
+            expect(formatForSecretSearch([mockLog.info.mock.calls, mockLog.warn.mock.calls])).not.toContain('private-marker');
 
             actor.stop();
         });
@@ -292,7 +293,7 @@ describe('createFlowRecorder', () => {
 
             // Then it tells an exception from an expected failure and keeps the message out of Sentry
             expect(breadcrumb).toMatchObject({level: 'error', reason: REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION});
-            expect(JSON.stringify(breadcrumb)).not.toContain('private-marker');
+            expect(formatForSecretSearch(breadcrumb)).not.toContain('private-marker');
 
             actor.stop();
         });
@@ -773,7 +774,7 @@ describe('createFlowRecorder', () => {
 
             // Then the failure is visible, without the message
             expect(getLogLines(/telemetry failed/)).toEqual([{message: '[MFA] Flow telemetry failed', data: expect.objectContaining({errorName: 'RangeError'})}]);
-            expect(JSON.stringify(mockLog.warn.mock.calls)).not.toContain('private-marker');
+            expect(formatForSecretSearch(mockLog.warn.mock.calls)).not.toContain('private-marker');
 
             actor.stop();
         });

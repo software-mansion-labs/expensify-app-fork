@@ -6,8 +6,8 @@ import CONST from '@src/CONST';
 
 import type * as SentryModule from '@sentry/react-native';
 
-import {inspect as formatValue} from 'node:util';
 import {getDrivingJourneyPaths, getMfaShortestPaths} from 'tests/utils/mfa/flowPaths';
+import formatForSecretSearch from 'tests/utils/mfa/formatForSecretSearch';
 import replayFlowPath from 'tests/utils/mfa/replayFlowPath';
 import waitForBatchedUpdates from 'tests/utils/waitForBatchedUpdates';
 
@@ -58,8 +58,7 @@ const SECRET = {
 } as const;
 
 function findSecrets(value: unknown): string[] {
-    // `JSON.stringify` drops the message of an `Error`, which is exactly where a secret could hide.
-    return formatValue(value, {depth: null, maxArrayLength: null, maxStringLength: null}).match(SECRET_PATTERN) ?? [];
+    return formatForSecretSearch(value).match(SECRET_PATTERN) ?? [];
 }
 
 /** Puts a secret in every field of a flow event that carries private data in production. */
