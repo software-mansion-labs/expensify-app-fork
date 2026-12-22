@@ -11,10 +11,16 @@ import createInitEvent, {
     MFA_TEST_AUTH_METHOD,
     MFA_TEST_CANCEL_ERROR,
     MFA_TEST_FINALIZE_OUTCOME_SHOW_SCREEN,
+    MFA_TEST_KEY_INFO,
+    MFA_TEST_LOST_ANSWER_ERROR,
+    MFA_TEST_NO_PENDING_REGISTRATION_CHALLENGE_ERROR,
+    MFA_TEST_REGISTRATION_CHALLENGE,
+    MFA_TEST_REGISTRATION_REQUIRED_ERROR,
     MFA_TEST_REGISTRATION_STATE_AT_START,
     MFA_TEST_SCENARIO_ACTION_ERROR,
     MFA_TEST_SCENARIO_RESPONSE,
     MFA_TEST_SIGNED_CHALLENGE,
+    MFA_TEST_VALIDATE_CODE,
 } from 'tests/utils/mfa/flowFixtures';
 import {actorErrorEventType, createActorDoneEvent} from 'tests/utils/mfa/flowPaths';
 import startPendingFlowActor from 'tests/utils/mfa/startPendingFlowActor';
@@ -360,6 +366,179 @@ describe('createFlowRecorder', () => {
             expect(getBreadcrumbs().at(-1)).toMatchObject({level: 'error', to: MFA_STATE.FINALIZING_OUTCOME});
 
             actor.stop();
+        });
+    });
+
+    describe('history', () => {
+        const {REQUEST_TIMEOUT_MS, RETRY_DELAY_MS, CANCEL_TIMEOUT_MS} = CONST.MULTIFACTOR_AUTHENTICATION;
+        const LOST_EVENT = createActorDoneEvent('executeScenarioAction', {success: false, error: MFA_TEST_LOST_ANSWER_ERROR});
+        const REREGISTRATION_EVENTS: MfaMachineEvent[] = [
+            {type: 'VALIDATE_CODE_ENTERED', validateCode: MFA_TEST_VALIDATE_CODE},
+            createActorDoneEvent('requestRegistrationChallenge', {success: true, challenge: MFA_TEST_REGISTRATION_CHALLENGE}),
+            {type: 'SOFT_PROMPT_APPROVED'},
+            createActorDoneEvent('createCredential', {success: true, keyInfo: MFA_TEST_KEY_INFO}),
+        ];
+
+        beforeEach(() => {
+            jest.useFakeTimers();
+        });
+
+        afterEach(() => {
+            jest.useRealTimers();
+        });
+
+        /** Starts a recorded flow whose timers and measured time both follow `wait`. */
+        function startTimedFlow(events: MfaMachineEvent[]) {
+            const clock = new SimulatedClock();
+            const actor = startPendingFlowActor({inspect: createFlowRecorder(), clock});
+            const sendAll = (nextEvents: MfaMachineEvent[]) => {
+                for (const event of nextEvents) {
+                    actor.send(event);
+                }
+            };
+            const wait = (duration: number) => {
+                jest.setSystemTime(Date.now() + duration);
+                clock.increment(duration);
+            };
+            sendAll(events);
+            return {actor, sendAll, wait};
+        }
+
+        /** Stops the flow and returns the data of its only outcome. */
+        async function getOutcome(actor: ReturnType<typeof startPendingFlowActor>) {
+            actor.stop();
+            await jest.runAllTimersAsync();
+            expect(getOutcomes()).toHaveLength(1);
+            return getOutcomes().at(0)?.data;
+        }
+
+        it('counts each re-send by its cause and each retry by the user', async () => {
+            // Given a lost answer, a lost re-send and a user retry whose request hangs once
+            const {actor, sendAll, wait} = startTimedFlow([...START_EVENTS, SIGNED_EVENT, LOST_EVENT]);
+            wait(RETRY_DELAY_MS);
+            sendAll([LOST_EVENT, {type: 'RETRY_WITH_NEW_CHALLENGE'}, SIGNED_EVENT]);
+            wait(REQUEST_TIMEOUT_MS);
+            wait(RETRY_DELAY_MS);
+
+            // When the last re-send succeeds
+            sendAll([SUCCEEDED_EVENT]);
+
+            // Then the outcome says how hard the success was, with the two causes apart, since they point at different problems
+            expect(await getOutcome(actor)).toMatchObject({isSuccessful: true, resendsAfterNoResponse: 1, resendsAfterTimeout: 1, userRetries: 1});
+        });
+
+        it("doesn't count a re-send that never went out", async () => {
+            // Given a lost answer whose re-send waits for the network
+            const {actor, sendAll, wait} = startTimedFlow([...START_EVENTS, SIGNED_EVENT, {type: 'NETWORK_OFFLINE'}, LOST_EVENT]);
+            wait(RETRY_DELAY_MS);
+
+            // When the user leaves before the network returns
+            sendAll([{type: 'REQUEST_CANCEL'}]);
+
+            // Then no re-send is reported, because the server never got one
+            expect(await getOutcome(actor)).toMatchObject({resendsAfterNoResponse: 0, resendsAfterTimeout: 0, endedAt: MFA_STATE.WAITING_TO_RESEND});
+        });
+
+        it.each([
+            {
+                description: 'signing the challenge',
+                events: [createActorDoneEvent('authorize', {success: false, error: MFA_TEST_REGISTRATION_REQUIRED_ERROR})],
+                step: MFA_STATE.SIGNING_CHALLENGE,
+            },
+            {
+                description: 'the scenario action',
+                events: [SIGNED_EVENT, createActorDoneEvent('executeScenarioAction', {success: false, error: MFA_TEST_REGISTRATION_REQUIRED_ERROR})],
+                step: MFA_STATE.EXECUTING_SCENARIO_ACTION,
+            },
+        ])('names the failure a recovery started from after $description, and the registration that followed', async ({events, step}) => {
+            // Given a flow that went back to registration because the server didn't know the key
+            const {actor, sendAll} = startTimedFlow([...START_EVENTS, ...events]);
+
+            // When the user registers a new key and the flow succeeds
+            sendAll([...REREGISTRATION_EVENTS, createActorDoneEvent('registerCredential', {success: true}), SIGNED_EVENT, SUCCEEDED_EVENT]);
+
+            // Then the success still shows the recovery and its cause
+            expect(await getOutcome(actor)).toMatchObject({
+                isSuccessful: true,
+                isRegistrationComplete: true,
+                recoveryAttempts: 1,
+                recoveredFrom: {reason: MFA_TEST_REGISTRATION_REQUIRED_ERROR.reason, step},
+            });
+        });
+
+        it('keeps the cause of the first recovery when a later step fails in a recoverable way too', async () => {
+            // Given a flow that already recovered from an unknown key
+            const {actor, sendAll} = startTimedFlow([
+                ...START_EVENTS,
+                createActorDoneEvent('authorize', {success: false, error: MFA_TEST_REGISTRATION_REQUIRED_ERROR}),
+                ...REREGISTRATION_EVENTS,
+            ]);
+
+            // When registering the new key fails
+            sendAll([createActorDoneEvent('registerCredential', {success: false, error: MFA_TEST_NO_PENDING_REGISTRATION_CHALLENGE_ERROR})]);
+
+            // Then the outcome names the last failure as the error and the first one as the cause of the recovery
+            expect(await getOutcome(actor)).toMatchObject({
+                isRegistrationComplete: false,
+                error: {reason: MFA_TEST_NO_PENDING_REGISTRATION_CHALLENGE_ERROR.reason},
+                recoveredFrom: {reason: MFA_TEST_REGISTRATION_REQUIRED_ERROR.reason, step: MFA_STATE.SIGNING_CHALLENGE},
+                endedAt: MFA_STATE.REGISTERING_KEY,
+            });
+        });
+
+        it.each([
+            {description: 'before the scenario action', events: [], endedAt: MFA_STATE.VALIDATING_DEVICE},
+            {description: 'while the scenario action runs', events: [...START_EVENTS.slice(1), SIGNED_EVENT], endedAt: MFA_STATE.AWAITING_RESULT},
+        ])('reports the step a cancel was confirmed in, not the wait for the cancel, $description', async ({events, endedAt}) => {
+            // Given the user confirmed a cancel
+            const {actor, wait} = startTimedFlow([createInitEvent(), ...events, {type: 'REQUEST_CANCEL'}, {type: 'CONFIRM_CANCEL'}]);
+
+            // When the flow is cut off while the cancel is still running
+            wait(CANCEL_TIMEOUT_MS / 2);
+
+            // Then the outcome shows where the user gave up, and that they did
+            expect(await getOutcome(actor)).toMatchObject({exit: FLOW_EXIT.STOPPED, isCancelConfirmed: true, endedAt});
+        });
+
+        it('measures the whole flow and its last scenario action', async () => {
+            // Given a flow where the user takes 5 seconds to sign, and a first request that hangs
+            const {actor, sendAll, wait} = startTimedFlow(START_EVENTS);
+            wait(5000);
+            sendAll([SIGNED_EVENT]);
+            wait(REQUEST_TIMEOUT_MS);
+            wait(RETRY_DELAY_MS);
+
+            // When the re-sent request takes 3 seconds
+            wait(3000);
+            sendAll([SUCCEEDED_EVENT]);
+
+            // Then the action's time covers only the request that decided, and the flow's time everything
+            expect(await getOutcome(actor)).toMatchObject({scenarioActionDurationMs: 3000, flowDurationMs: 5000 + REQUEST_TIMEOUT_MS + RETRY_DELAY_MS + 3000});
+        });
+
+        it("measures a scenario action by its own answer, although the flow waits for the cancel's", async () => {
+            // Given a cancel racing a scenario action that took 2 seconds to fail
+            const {actor, sendAll, wait} = startTimedFlow([...START_EVENTS, SIGNED_EVENT, {type: 'REQUEST_CANCEL'}, {type: 'CONFIRM_CANCEL'}]);
+            wait(2000);
+            sendAll([FAILED_EVENT]);
+
+            // When the cancel returns 4 seconds later
+            wait(4000);
+            sendAll([createActorDoneEvent('cancelScenario', MFA_TEST_CANCEL_ERROR)]);
+
+            // Then the time spent on the cancel isn't blamed on the action
+            expect(await getOutcome(actor)).toMatchObject({scenarioActionDurationMs: 2000, flowDurationMs: 6000});
+        });
+
+        it('leaves the action time out of a flow that never got to it', async () => {
+            // Given a flow still signing
+            const {actor} = startTimedFlow(START_EVENTS);
+
+            // When it is cut off
+            const outcome = await getOutcome(actor);
+
+            // Then there is no action time, rather than a zero that would pull the average down
+            expect(outcome).toMatchObject({scenarioActionDurationMs: undefined, endedAt: MFA_STATE.SIGNING_CHALLENGE});
         });
     });
 

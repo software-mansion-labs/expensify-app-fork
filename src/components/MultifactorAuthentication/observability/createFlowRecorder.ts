@@ -17,11 +17,13 @@ import CONST from '@src/CONST';
 
 import type {InspectionEvent} from 'xstate';
 
-import type {FlowPosition, FlowTransition, MfaSnapshot} from './flowTransition';
+import type {FlowHistory} from './flowHistory';
+import type {FlowTransition, MfaSnapshot} from './flowTransition';
 import type {MFAFlowExit, MFAFlowOutcome} from './trackMFAFlowOutcome';
 
 import addMFABreadcrumb from './breadcrumbs';
-import {getFlowTransition, INITIAL_POSITION} from './flowTransition';
+import {addToHistory, createFlowHistory, summarizeHistory} from './flowHistory';
+import {getFlowTransition} from './flowTransition';
 import trackMFAFlowOutcome from './trackMFAFlowOutcome';
 import trackMFAFlowStart from './trackMFAFlowStart';
 
@@ -38,8 +40,7 @@ type FlowRecord = {
     startState: MFARegistrationStateSnapshot;
     isOutcomeReported: boolean;
 
-    /** Where the flow was after the previous event. */
-    position: FlowPosition;
+    history: FlowHistory;
     networkBreadcrumbCount: number;
 };
 
@@ -50,7 +51,7 @@ function createFlowRecord(event: MultifactorAuthenticationInitEvent): FlowRecord
         sessionEmail: getCurrentUserEmail(),
         startState: event.registrationStateAtStart,
         isOutcomeReported: false,
-        position: INITIAL_POSITION,
+        history: createFlowHistory(),
         networkBreadcrumbCount: 0,
     };
 }
@@ -75,9 +76,8 @@ function addTransitionBreadcrumb({eventName, from, to, result}: FlowTransition, 
     );
 }
 
-/** Adds the event to the trail and returns the flow's record after it. */
-function recordTransition(flow: FlowRecord, event: MfaMachineEvent, snapshot: MfaSnapshot): FlowRecord {
-    const transition = getFlowTransition(event, snapshot, flow.position);
+/** Adds the transition to the breadcrumbs and to the flow's history. */
+function recordTransition(flow: FlowRecord, transition: FlowTransition, {recoveryAttempts}: MfaContext): FlowRecord {
     const {from, to, result, dependsOnNetwork} = transition;
     const hasMoved = to.step !== from.step || to.isCancelConfirmVisible !== from.isCancelConfirmVisible || result !== undefined;
     // A network change alone says something only while the flow depends on the network.
@@ -86,7 +86,11 @@ function recordTransition(flow: FlowRecord, event: MfaMachineEvent, snapshot: Mf
     if (hasMoved || isNetworkBreadcrumb) {
         addTransitionBreadcrumb(transition, flow.scenarioName);
     }
-    return {...flow, position: to, networkBreadcrumbCount: flow.networkBreadcrumbCount + (isNetworkBreadcrumb ? 1 : 0)};
+    return {
+        ...flow,
+        history: addToHistory(flow.history, transition, recoveryAttempts),
+        networkBreadcrumbCount: flow.networkBreadcrumbCount + (isNetworkBreadcrumb ? 1 : 0),
+    };
 }
 
 /** Tells how the flow ended, or returns undefined while it is still running. */
@@ -126,7 +130,7 @@ async function readEndState(accountID: number): Promise<MFARegistrationStateSnap
  * Reports the outcome of the flow. Everything it needs from the flow is read before the first await, so the next flow can't mix
  * into this one. The registration state describes the flow's account, so it is left out once another session is active.
  */
-async function reportOutcome(flow: FlowRecord, context: MfaContext, exit: MFAFlowExit): Promise<void> {
+async function reportOutcome(flow: FlowRecord, context: MfaContext, exit: MFAFlowExit, lastStep: string): Promise<void> {
     const {accountID, sessionEmail, startState} = flow;
     const error = getOutcomeError(context, exit);
     const outcome: MFAFlowOutcome = {
@@ -136,14 +140,12 @@ async function reportOutcome(flow: FlowRecord, context: MfaContext, exit: MFAFlo
         scenarioResponse: context.scenarioResponse,
         error,
         authenticationMethod: context.authenticationMethod?.name,
-        isRegistrationComplete: context.isRegistrationComplete,
         isAuthorizationComplete: context.scenarioResponse !== undefined,
         softPromptApproved: context.softPromptApproved,
         recoveryAttempts: context.recoveryAttempts,
-        recoveredFrom: context.recoveredFrom,
         challengeRetries: context.challengeRetries,
-        resendReasons: context.resendReasons,
-        userRetries: context.userRetries,
+        isCancelConfirmed: context.isCancelConfirmed,
+        ...summarizeHistory(flow.history, lastStep),
     };
     const hasSessionChanged = () => exit === FLOW_EXIT.ACCOUNT_CHANGED || getCurrentUserEmail() !== sessionEmail;
 
@@ -189,13 +191,14 @@ function createFlowRecorder() {
             if (!flow) {
                 return;
             }
-            flow = recordTransition(flow, event, snapshot);
+            const transition = getFlowTransition(event, snapshot, flow.history.position);
+            flow = recordTransition(flow, transition, snapshot.context);
 
             const exit = getExit(event, snapshot);
             if (exit && !flow.isOutcomeReported) {
                 // Set before reporting, so a failed report can't turn into a second outcome.
                 flow = {...flow, isOutcomeReported: true};
-                reportOutcome(flow, snapshot.context, exit).catch(reportRecorderFailure);
+                reportOutcome(flow, snapshot.context, exit, transition.from.step).catch(reportRecorderFailure);
             }
         } catch (error) {
             reportRecorderFailure(error);

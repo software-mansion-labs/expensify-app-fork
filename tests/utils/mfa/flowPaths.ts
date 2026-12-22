@@ -715,13 +715,9 @@ function getWalkableTraversalEvents(snapshot: MfaSnapshot): MfaMachineEvent[] {
 // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
 const mfaMachineWithLifecycleEvents = mfaMachine as unknown as ActorLogic<MfaSnapshot, MfaMachineEvent, InputFrom<typeof mfaMachine>>;
 
-/**
- * Keys a graph node by its state value and context, without the counters that only feed the outcome telemetry. No
- * guard reads them, and every user retry grows them, so keeping them would make the graph infinite.
- */
+/** Keys a graph node by its state value and context, since the rest of a snapshot doesn't change where the flow can go. */
 function serializeMfaSnapshot({value, context}: MfaSnapshot): string {
-    const {resendReasons, userRetries, ...routingContext} = context;
-    return JSON.stringify({value, context: routingContext});
+    return JSON.stringify({value, context});
 }
 
 // `createTestModel` rejects the machine's `after` transition, so this uses the constructor directly.

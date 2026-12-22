@@ -1,6 +1,5 @@
 import type {MFARegistrationStateSnapshot} from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';
 import type {MultifactorAuthenticationScenario, MultifactorAuthenticationScenarioResponse} from '@components/MultifactorAuthentication/config/types';
-import type {ResendReason} from '@components/MultifactorAuthentication/machine/types';
 
 import Log from '@libs/Log';
 import type {MFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
@@ -18,6 +17,9 @@ type MFAFlowExit = ValueOf<typeof CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT>;
 
 type MFAFlowOutcome = {
     exit: MFAFlowExit;
+
+    /** The last step before the flow ended. For a confirmed cancel it is the step the user confirmed it in. */
+    endedAt: string;
     isSuccessful: boolean;
     scenario: MultifactorAuthenticationScenario;
 
@@ -36,11 +38,21 @@ type MFAFlowOutcome = {
     /** How many times a lost authorization challenge was requested again automatically. */
     challengeRetries: number;
 
-    /** Why each scenario action that was re-sent automatically was re-sent. */
-    resendReasons: ResendReason[];
+    /** Automatic re-sends of the scenario action after its answer was lost. */
+    resendsAfterNoResponse: number;
+
+    /** Automatic re-sends of the scenario action after it took too long. */
+    resendsAfterTimeout: number;
 
     /** Retries the user started with a fresh challenge after the app couldn't confirm the result. */
     userRetries: number;
+    isCancelConfirmed: boolean;
+
+    /** How long the last scenario action took. For the wallet it includes the time the user spent in the native sheet. */
+    scenarioActionDurationMs: number | undefined;
+
+    /** From the start of the flow to its outcome, including the time it waited on the user. */
+    flowDurationMs: number;
 
     /** Left out once another session is active, since the outcome then lands in that session's logs. */
     startState?: MFARegistrationStateSnapshot;
@@ -82,6 +94,7 @@ function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
     // CVV there. Every reported field is therefore listed by name instead of spreading the outcome.
     const extra = {
         exit: outcome.exit,
+        endedAt: outcome.endedAt,
         isSuccessful,
         scenario,
         scenarioResponse: {
@@ -102,8 +115,12 @@ function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
         recoveryAttempts: outcome.recoveryAttempts,
         recoveredFrom: outcome.recoveredFrom,
         challengeRetries: outcome.challengeRetries,
-        resendReasons: outcome.resendReasons,
+        resendsAfterNoResponse: outcome.resendsAfterNoResponse,
+        resendsAfterTimeout: outcome.resendsAfterTimeout,
         userRetries: outcome.userRetries,
+        isCancelConfirmed: outcome.isCancelConfirmed,
+        scenarioActionDurationMs: outcome.scenarioActionDurationMs,
+        flowDurationMs: outcome.flowDurationMs,
         startState: outcome.startState,
         endState: outcome.endState,
     };

@@ -480,12 +480,6 @@ const SHARED_VALUES = {
     /** The most breadcrumbs a flow leaves for network changes alone, so a flapping connection can't push the flow's steps out of the trail. */
     MAX_NETWORK_BREADCRUMBS: 10,
 
-    /** Why the flow re-sent a scenario action, reported with the flow outcome. */
-    RESEND_REASON: {
-        NO_RESPONSE: 'noResponse',
-        TIMEOUT: 'timeout',
-    },
-
     /** Stable testIDs shared between MFA views and tests. */
     TEST_ID: {
         INITIAL_SCREEN: 'MultifactorAuthenticationInitialScreen',

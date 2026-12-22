@@ -83,7 +83,7 @@ const SIGNING_CHALLENGE_STEP: RecoverableStep = {
     description: 'signing the challenge',
     name: MFA_STATE.SIGNING_CHALLENGE,
     flow: {[MFA_STATE.PROMPT]: {[MFA_STATE.AUTHORIZING]: MFA_STATE.SIGNING_CHALLENGE}},
-    context: {registrationChallenge: MFA_TEST_REGISTRATION_CHALLENGE, isRegistrationComplete: true, softPromptApproved: true},
+    context: {registrationChallenge: MFA_TEST_REGISTRATION_CHALLENGE, softPromptApproved: true},
     sendFailure: (actor, error) => sendAuthorizeDone(actor, {success: false, error}),
     recoverableErrors: [MFA_TEST_REGISTRATION_REQUIRED_ERROR, KEY_NOT_FOUND_ERROR, HSM_NO_MATCHING_ERROR, KEY_ACCESS_FAILED_ERROR, WEBAUTHN_NO_MATCHING_ERROR],
 };
@@ -93,7 +93,7 @@ const EXECUTING_SCENARIO_ACTION_STEP: RecoverableStep = {
     description: 'executing the scenario action',
     name: MFA_STATE.EXECUTING_SCENARIO_ACTION,
     flow: {[MFA_STATE.PROMPT]: {[MFA_STATE.AUTHORIZING]: MFA_STATE.EXECUTING_SCENARIO_ACTION}},
-    context: {signedChallenge: MFA_TEST_SIGNED_CHALLENGE, authenticationMethod: MFA_TEST_AUTH_METHOD, isRegistrationComplete: true, softPromptApproved: true},
+    context: {signedChallenge: MFA_TEST_SIGNED_CHALLENGE, authenticationMethod: MFA_TEST_AUTH_METHOD, softPromptApproved: true},
     sendFailure: (actor, error) => sendExecuteScenarioActionDone(actor, {success: false, error}),
     recoverableErrors: [MFA_TEST_REGISTRATION_REQUIRED_ERROR],
 };
@@ -173,18 +173,17 @@ describe('MFA recovery', () => {
         actor.stop();
     });
 
-    it.each(RECOVERABLE_STEPS)('clears the registration challenge and records the recovery after a failure while $description', (step) => {
+    it.each(RECOVERABLE_STEPS)('clears the registration challenge and counts the recovery after a failure while $description', (step) => {
         // Given the step is running in a flow that hasn't recovered yet
         const actor = startAt(step);
 
         // When it fails with `Registration required`
         step.sendFailure(actor, MFA_TEST_REGISTRATION_REQUIRED_ERROR);
 
-        // Then the challenge of the failed attempt is gone, and the counter and the first failure are recorded for the limit and the outcome telemetry
+        // Then the challenge of the failed attempt is gone, and the recovery counts towards the limit
         expect(actor.getSnapshot().context).toMatchObject({
             registrationChallenge: undefined,
             recoveryAttempts: 1,
-            recoveredFrom: {reason: REASON.CLIENT_ERRORS.REGISTRATION_REQUIRED, step: step.name},
         });
 
         actor.stop();
@@ -198,7 +197,7 @@ describe('MFA recovery', () => {
         SIGNING_CHALLENGE_STEP.sendFailure(actor, KEY_NOT_FOUND_ERROR);
 
         // Then the telemetry fields still say so, since the outcome reports what happened in the whole flow
-        expect(actor.getSnapshot().context).toMatchObject({isRegistrationComplete: true, softPromptApproved: true});
+        expect(actor.getSnapshot().context).toMatchObject({softPromptApproved: true});
 
         actor.stop();
     });
@@ -216,24 +215,22 @@ describe('MFA recovery', () => {
         expect(result.matches(AWAITING_CODE_INPUT)).toBe(true);
         expect(result.matches(OFFLINE)).toBe(true);
         expect(requestValidateCodeActionMock).toHaveBeenCalledTimes(1);
-        expect(result.context).toMatchObject({recoveryAttempts: 1, recoveredFrom: {reason: error.reason, step: MFA_STATE.SIGNING_CHALLENGE}});
+        expect(result.context).toMatchObject({recoveryAttempts: 1});
 
         actor.stop();
     });
 
     it.each(RECOVERABLE_STEPS)('lands on the outcome with the second failure’s own error once the flow is out of recoveries, while $description', (step) => {
         // Given the flow already used all its recoveries
-        const recoveredFrom = {reason: REASON.CLIENT_ERRORS.REGISTRATION_REQUIRED, step: MFA_STATE.SIGNING_CHALLENGE};
-        const actor = startAt(step, {recoveryAttempts: MAX_RECOVERY_ATTEMPTS, recoveredFrom});
+        const actor = startAt(step, {recoveryAttempts: MAX_RECOVERY_ATTEMPTS});
 
         // When the step fails in a way that would otherwise recover
         step.sendFailure(actor, MFA_TEST_REGISTRATION_REQUIRED_ERROR);
 
-        // Then the flow ends with this failure and keeps the first one for the telemetry
+        // Then the flow ends with this failure instead of asking for yet another code
         const result = actor.getSnapshot();
         expect(result.matches(OUTCOME)).toBe(true);
         expect(result.context.error).toBe(MFA_TEST_REGISTRATION_REQUIRED_ERROR);
-        expect(result.context.recoveredFrom).toBe(recoveredFrom);
         expect(requestValidateCodeActionMock).not.toHaveBeenCalled();
 
         actor.stop();
@@ -308,8 +305,6 @@ describe('MFA recovery', () => {
     });
 
     describe('a registration challenge the server no longer holds', () => {
-        const recoveredFrom = {reason: REASON.CLIENT_ERRORS.NO_PENDING_REGISTRATION_CHALLENGE, step: MFA_STATE.REGISTERING_KEY};
-
         it('goes back to the validate-code screen for a new challenge and drops the key made for the old one', () => {
             // Given the flow is registering the key it created
             const actor = startAt(REGISTERING_KEY_STEP);
@@ -321,7 +316,7 @@ describe('MFA recovery', () => {
             const result = actor.getSnapshot();
             expect(result.matches(AWAITING_CODE_INPUT)).toBe(true);
             expect(requestValidateCodeActionMock).toHaveBeenCalledTimes(1);
-            expect(result.context).toMatchObject({registrationChallenge: undefined, registrationKeyInfo: undefined, recoveryAttempts: 1, recoveredFrom});
+            expect(result.context).toMatchObject({registrationChallenge: undefined, registrationKeyInfo: undefined, recoveryAttempts: 1});
 
             // And the server key list stays, because the key never got registered
             expect(clearLocalMFAPublicKeyListMock).not.toHaveBeenCalled();
@@ -343,24 +338,22 @@ describe('MFA recovery', () => {
 
             // Then the flow asks for a new code instead of failing
             expect(actor.getSnapshot().matches(AWAITING_CODE_INPUT)).toBe(true);
-            expect(actor.getSnapshot().context).toMatchObject({recoveryAttempts: 1, recoveredFrom});
+            expect(actor.getSnapshot().context).toMatchObject({recoveryAttempts: 1});
 
             actor.stop();
         });
 
         it('lands on the outcome once the flow is out of recoveries', () => {
             // Given the flow already used all its recoveries
-            const firstRecovery = {reason: REASON.CLIENT_ERRORS.REGISTRATION_REQUIRED, step: MFA_STATE.SIGNING_CHALLENGE};
-            const actor = startAt(REGISTERING_KEY_STEP, {recoveryAttempts: MAX_RECOVERY_ATTEMPTS, recoveredFrom: firstRecovery});
+            const actor = startAt(REGISTERING_KEY_STEP, {recoveryAttempts: MAX_RECOVERY_ATTEMPTS});
 
             // When the server answers that it has no pending registration challenge
             REGISTERING_KEY_STEP.sendFailure(actor, MFA_TEST_NO_PENDING_REGISTRATION_CHALLENGE_ERROR);
 
-            // Then the flow ends with this failure and keeps the first one for the telemetry
+            // Then the flow ends with this failure instead of asking for yet another code
             const result = actor.getSnapshot();
             expect(result.matches(OUTCOME)).toBe(true);
             expect(result.context.error).toBe(MFA_TEST_NO_PENDING_REGISTRATION_CHALLENGE_ERROR);
-            expect(result.context.recoveredFrom).toBe(firstRecovery);
             expect(requestValidateCodeActionMock).not.toHaveBeenCalled();
 
             actor.stop();
@@ -419,17 +412,14 @@ describe('MFA recovery', () => {
 
         it('is reset by INIT, so the next flow gets its own recovery', () => {
             // Given a closed machine whose context still carries a spent recovery
-            const actor = createActorAtState(MFA_STATE.CLOSED, {
-                recoveryAttempts: MAX_RECOVERY_ATTEMPTS,
-                recoveredFrom: {reason: REASON.CLIENT_ERRORS.REGISTRATION_REQUIRED, step: MFA_STATE.SIGNING_CHALLENGE},
-            });
+            const actor = createActorAtState(MFA_STATE.CLOSED, {recoveryAttempts: MAX_RECOVERY_ATTEMPTS});
             actor.start();
 
             // When a new flow starts
             actor.send(createInitEvent());
 
             // Then it starts with no recovery spent
-            expect(actor.getSnapshot().context).toMatchObject({recoveryAttempts: 0, recoveredFrom: undefined});
+            expect(actor.getSnapshot().context).toMatchObject({recoveryAttempts: 0});
 
             actor.stop();
         });

@@ -365,7 +365,7 @@ describe('Wallet MFA provider', () => {
         expect(mockOperations.createCredential).toHaveBeenCalledTimes(1);
         expect(registerAuthenticationKey).toHaveBeenCalledTimes(1);
         expect(mockOperations.authorize).toHaveBeenCalledTimes(1);
-        expect(internal.state.isRegistrationComplete).toBe(true);
+        await waitFor(() => expect(trackMFAFlowOutcome).toHaveBeenCalledWith(expect.objectContaining({isRegistrationComplete: true})));
     });
 
     it('rejects unsupported authentication methods before native wallet work', async () => {

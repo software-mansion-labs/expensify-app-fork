@@ -339,7 +339,7 @@ describe('MFA cancel', () => {
                     receivedInput = input;
                     return new Promise(() => {});
                 }),
-                {scenarioName, scenario, payload},
+                {scenario, payload},
             );
 
             // When the user confirms the cancel before the scenario action was sent
@@ -928,7 +928,7 @@ describe('MFA cancel', () => {
                     }),
                 },
             });
-            const scenarioOverrides = withOnCancel ? {scenarioName: AUTHORIZE_TRANSACTION, scenario: getScenarioConfig(AUTHORIZE_TRANSACTION), payload: {transactionID: 'txn-race'}} : {};
+            const scenarioOverrides = withOnCancel ? {scenario: getScenarioConfig(AUTHORIZE_TRANSACTION), payload: {transactionID: 'txn-race'}} : {};
             const context = createFlowContext({...scenarioOverrides, ...contextOverrides});
             const clock = new SimulatedClock();
             const actor = createActor(machine, {snapshot: machine.resolveState({value: openAt({[MFA_STATE.PROMPT]: MFA_STATE.AWAITING_SOFT_PROMPT}), context}), clock});
@@ -1312,7 +1312,7 @@ describe('MFA cancel', () => {
         function createOnCancelContext() {
             const onCancel = jest.fn<Promise<CancelScenarioOutput>, []>(() => Promise.resolve(MFA_TEST_CANCEL_ERROR));
             const scenario = {...getScenarioConfig(AUTHORIZE_TRANSACTION), onCancel};
-            return {onCancel, context: {scenarioName: AUTHORIZE_TRANSACTION, scenario, payload: {transactionID: 'txn-offline'}}};
+            return {onCancel, context: {scenario, payload: {transactionID: 'txn-offline'}}};
         }
 
         // The states around the platform ceremonies, which `STEP_STATES` leaves out: online the `waitingTo*` and

@@ -46,7 +46,7 @@ const EXECUTING_SCENARIO_ACTION = {[MFA_STATE.OPEN]: {[MFA_STATE.FLOW]: {[MFA_ST
 
 describe('MFA authorization', () => {
     describe('authorize actor outcome', () => {
-        it('forwards the account from INIT to the authorize actor and the INIT runner to the scenario action, and keeps the start-of-flow registration snapshot', async () => {
+        it('forwards the account from INIT to the authorize actor and the INIT runner to the scenario action', async () => {
             // Given a transaction scenario whose ceremony succeeds and whose scenario action records its input and never settles
             const accountID = 67890;
             const transactionID = 'transaction-from-machine-context';
@@ -89,7 +89,6 @@ describe('MFA authorization', () => {
             // Then the ceremony only gets the account, and the scenario action gets the exact runner passed to INIT
             expect(receivedAuthorizeInput).toEqual({accountID});
             expect(receivedScenarioActionInput?.runScenarioAction).toBe(runScenarioAction);
-            expect(actor.getSnapshot().context.registrationStateAtStart).toEqual(MFA_TEST_REGISTRATION_STATE_AT_START);
 
             actor.stop();
         });

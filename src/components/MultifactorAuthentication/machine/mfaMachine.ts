@@ -2,7 +2,7 @@ import {deviceVerificationType} from '@components/MultifactorAuthentication/biom
 import {navigate as mfaNavigate, resetMfaNavigation} from '@components/MultifactorAuthentication/mfaNavigation';
 
 import {isHttpResponse, isHttpSuccess} from '@libs/MultifactorAuthentication/shared/helpers';
-import type {MFAError, MFAResult} from '@libs/MultifactorAuthentication/shared/MFAResult';
+import type {MFAResult} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import {createLocalMFAError, createMFAErrorFromApiResponse, createUnhandledExceptionMFAError, getMFAFailureError} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import type {MultifactorAuthenticationReason} from '@libs/MultifactorAuthentication/shared/types';
 import Navigation from '@libs/Navigation/Navigation';
@@ -17,7 +17,7 @@ import SCREENS from '@src/SCREENS';
 import {CONST as COMMON_CONST} from 'expensify-common';
 import {and, assign, not, or, setup, stateIn} from 'xstate';
 
-import type {CancelScenarioInput, MfaContext, MfaEvent, RecoverableStep, ResendReason} from './types';
+import type {CancelScenarioInput, MfaContext, MfaEvent} from './types';
 
 import createActors from './mfaActors';
 
@@ -132,12 +132,11 @@ const RECOVERY_CAUSES = {
  * right before the step's plain failure branch and after any branch that has to win over it, such as a confirmed
  * cancel: a branch above it takes precedence, so adding one there turns recovery off for the events it matches.
  */
-function getRecoveryTransition(step: RecoverableStep, cause: keyof typeof RECOVERY_CAUSES) {
-    const getRecoveryParams = ({event}: RecoverableStepDone) => ({error: getMFAFailureError(event.output), step});
+function getRecoveryTransition(cause: keyof typeof RECOVERY_CAUSES) {
     return {
         guard: {type: 'canRecover', params: ({event}: RecoverableStepDone) => ({result: event.output, reasons: RECOVERY_CAUSES[cause].reasons})},
         target: VALIDATE_CODE_TARGET,
-        actions: [...RECOVERY_CAUSES[cause].actions, {type: 'prepareRecovery', params: getRecoveryParams}, 'requestValidateCode'],
+        actions: [...RECOVERY_CAUSES[cause].actions, 'prepareRecovery', 'requestValidateCode'],
     } as const;
 }
 
@@ -168,7 +167,6 @@ const PROMPT_TYPE = CONST.MULTIFACTOR_AUTHENTICATION.PROMPT_TYPE_MAP[deviceVerif
 const DEFAULT_CONTEXT: MfaContext = {
     accountID: undefined,
     error: undefined,
-    scenarioName: undefined,
     scenario: undefined,
     payload: undefined,
     runScenarioAction: undefined,
@@ -181,20 +179,14 @@ const DEFAULT_CONTEXT: MfaContext = {
     scenarioResponse: undefined,
     promptPresentationPhase: undefined,
     validateCodePresentationPhase: undefined,
-    registrationStateAtStart: undefined,
-    isRegistrationComplete: false,
     isCancelConfirmed: false,
     cancelError: undefined,
     scenarioActionResult: undefined,
     scenarioActionAbortController: undefined,
     recoveryAttempts: 0,
-    recoveredFrom: undefined,
     challengeRetries: 0,
     resendAttempts: 0,
     hasRetriedUnconfirmed: false,
-    resendReasons: [],
-    pendingResendReason: undefined,
-    userRetries: 0,
 };
 
 /**
@@ -290,11 +282,9 @@ const MFAMachine = setup({
             return {
                 ...DEFAULT_CONTEXT,
                 accountID: event.accountID,
-                scenarioName: event.scenarioName,
                 scenario: event.scenario,
                 payload: event.payload,
                 runScenarioAction: event.runScenarioAction,
-                registrationStateAtStart: event.registrationStateAtStart,
             };
         }),
         // Deferring the outcome push until the modal-open transition settles lets the screen slide in
@@ -338,26 +328,14 @@ const MFAMachine = setup({
         clearServerCredentialList: () => clearLocalMFAPublicKeyList(),
         // Drops the failed attempt's registration challenge, so re-registration starts from a new validate code. The
         // validate code, key info and signed challenge are cleared by the exit actions of the states that hold them.
-        // `isRegistrationComplete`, `softPromptApproved` and `authenticationMethod` are kept, because the outcome
-        // telemetry reports the whole flow and the next attempt sets them again.
-        prepareRecovery: assign(({context}, {error, step}: {error: MFAError; step: RecoverableStep}) => ({
-            registrationChallenge: undefined,
-            recoveryAttempts: context.recoveryAttempts + 1,
-            recoveredFrom: context.recoveredFrom ?? {reason: error.reason, step},
-        })),
+        // `softPromptApproved` and `authenticationMethod` are kept, because the outcome telemetry reports the whole flow
+        // and the next attempt sets them again.
+        prepareRecovery: assign({registrationChallenge: undefined, recoveryAttempts: ({context}) => context.recoveryAttempts + 1}),
         countChallengeRetry: assign({challengeRetries: ({context}) => context.challengeRetries + 1}),
         // Starts a reachability check now instead of at the next periodic one, so a dead connection can show up as offline before the retry.
         refreshNetworkState: () => refreshNetworkState(),
-        countResend: assign(({context}, {reason}: {reason: ResendReason}) => ({
-            resendAttempts: context.resendAttempts + 1,
-            pendingResendReason: reason,
-        })),
-        // The re-send is reported once its request goes out, not while it still waits for the network.
-        reportResendSent: assign(({context}) => ({
-            resendReasons: context.pendingResendReason ? [...context.resendReasons, context.pendingResendReason] : context.resendReasons,
-            pendingResendReason: undefined,
-        })),
-        startUserRetry: assign({signedChallenge: undefined, hasRetriedUnconfirmed: true, userRetries: ({context}) => context.userRetries + 1}),
+        countResend: assign({resendAttempts: ({context}) => context.resendAttempts + 1}),
+        startUserRetry: assign({signedChallenge: undefined, hasRetriedUnconfirmed: true}),
         markUnconfirmed: assign({
             error: () => createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNCONFIRMED, 'Closed without knowing whether the scenario action went through'),
         }),
@@ -630,13 +608,13 @@ const MFAMachine = setup({
                                                     return {keyInfo: context.registrationKeyInfo};
                                                 },
                                                 onDone: [
-                                                    getRecoveryTransition(MFA_STATE.REGISTERING_KEY, 'registrationChallengeGone'),
+                                                    getRecoveryTransition('registrationChallengeGone'),
                                                     {
                                                         guard: ({event}) => !event.output.success,
                                                         target: OUTCOME_TARGET,
                                                         actions: assign({error: ({event}) => getMFAFailureError(event.output)}),
                                                     },
-                                                    {target: AUTHORIZING_TARGET, actions: assign({isRegistrationComplete: true})},
+                                                    {target: AUTHORIZING_TARGET},
                                                 ],
                                                 onError: {
                                                     target: OUTCOME_TARGET,
@@ -682,8 +660,8 @@ const MFAMachine = setup({
                                                     return {accountID: context.accountID};
                                                 },
                                                 onDone: [
-                                                    getRecoveryTransition(MFA_STATE.SIGNING_CHALLENGE, 'keyUnknownToServer'),
-                                                    getRecoveryTransition(MFA_STATE.SIGNING_CHALLENGE, 'localKeyUnusable'),
+                                                    getRecoveryTransition('keyUnknownToServer'),
+                                                    getRecoveryTransition('localKeyUnusable'),
                                                     {
                                                         guard: {type: 'canRetryChallenge', params: ({event}) => ({result: event.output})},
                                                         target: MFA_STATE.AWAITING_CHALLENGE_RETRY,
@@ -751,11 +729,11 @@ const MFAMachine = setup({
                                                 onDone: [
                                                     // A confirmed cancel holds the result until `cancellingInFlight` decides with both.
                                                     {guard: stateIn(CANCELLING_IN_FLIGHT_TARGET), actions: assign({scenarioActionResult: ({event}) => event.output})},
-                                                    getRecoveryTransition(MFA_STATE.EXECUTING_SCENARIO_ACTION, 'keyUnknownToServer'),
+                                                    getRecoveryTransition('keyUnknownToServer'),
                                                     {
                                                         guard: {type: 'canResend', params: ({event}) => ({result: event.output})},
                                                         target: MFA_STATE.RESEND_PENDING,
-                                                        actions: {type: 'countResend', params: {reason: CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON.NO_RESPONSE}},
+                                                        actions: 'countResend',
                                                     },
                                                     {guard: {type: 'isUnconfirmedResult', params: ({event}) => ({result: event.output})}, target: MFA_STATE.DECISION_UNCONFIRMED},
                                                     {
@@ -792,7 +770,7 @@ const MFAMachine = setup({
                                                             {
                                                                 guard: 'canResendAfterTimeout',
                                                                 target: RESEND_PENDING_TARGET,
-                                                                actions: {type: 'countResend', params: {reason: CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON.TIMEOUT}},
+                                                                actions: 'countResend',
                                                             },
                                                             {target: DECISION_UNCONFIRMED_TARGET},
                                                         ],
@@ -839,7 +817,7 @@ const MFAMachine = setup({
                                                     after: {retryDelay: MFA_STATE.WAITING_TO_RESEND},
                                                 },
                                                 [MFA_STATE.WAITING_TO_RESEND]: {
-                                                    always: {guard: not(stateIn(OFFLINE_TARGET)), target: EXECUTING_SCENARIO_ACTION_TARGET, actions: 'reportResendSent'},
+                                                    always: {guard: not(stateIn(OFFLINE_TARGET)), target: EXECUTING_SCENARIO_ACTION_TARGET},
                                                 },
                                             },
                                         },

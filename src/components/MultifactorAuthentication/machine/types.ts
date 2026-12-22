@@ -12,19 +12,11 @@ import type {
 
 import type {RegistrationChallenge, SignedChallenge} from '@libs/MultifactorAuthentication/shared/challengeTypes';
 import type {MFAError, MFAResult} from '@libs/MultifactorAuthentication/shared/MFAResult';
-import type {
-    AuthTypeInfo,
-    MultifactorAuthenticationCallbackResponse,
-    MultifactorAuthenticationReason,
-    MultifactorAuthenticationScenarioCallback,
-    RegistrationKeyInfo,
-} from '@libs/MultifactorAuthentication/shared/types';
+import type {AuthTypeInfo, MultifactorAuthenticationCallbackResponse, MultifactorAuthenticationScenarioCallback, RegistrationKeyInfo} from '@libs/MultifactorAuthentication/shared/types';
 
 import type {RunScenarioAction} from '@userActions/MultifactorAuthentication/processing';
 
 import type CONST from '@src/CONST';
-
-import type {ValueOf} from 'type-fest';
 
 /**
  * The machine's context: every field the flow owns and writes. The legacy reducer that used to hold
@@ -37,9 +29,6 @@ type MfaContext = {
 
     /** Current error state - stops the flow and navigates to the failure outcome */
     error: MFAError | undefined;
-
-    /** Scenario name identifier (e.g. 'AUTHORIZE-TRANSACTION') */
-    scenarioName: MultifactorAuthenticationScenario | undefined;
 
     /** Current scenario configuration being executed */
     scenario: MultifactorAuthenticationScenarioConfigFor<MultifactorAuthenticationScenario> | undefined;
@@ -81,12 +70,6 @@ type MfaContext = {
     /** Same idea as `promptPresentationPhase`, for the validate-code screen. */
     validateCodePresentationPhase: ValidateCodePresentationPhase | undefined;
 
-    /** Registration snapshot captured before INIT, carried only for the outcome telemetry's start/end comparison. */
-    registrationStateAtStart: MFARegistrationStateSnapshot | undefined;
-
-    /** Whether this flow completed a fresh credential registration (`creatingCredential` succeeded) before authorizing. */
-    isRegistrationComplete: boolean;
-
     /**
      * Whether the user confirmed a cancel in this flow. The screen behind the dialog reads it to stay busy
      * until the cancel returns. Like the presentation phases, it is kept until the modal fully closes, so
@@ -106,9 +89,6 @@ type MfaContext = {
     /** How many times this flow went back to re-registration after a recoverable credential failure. Once it reaches the limit, such a failure ends the flow instead. */
     recoveryAttempts: number;
 
-    /** The failure the flow's first recovery started from, carried for the outcome telemetry. */
-    recoveredFrom: RecoveredFrom | undefined;
-
     /** How many times the authorization challenge was requested again after its answer was lost. */
     challengeRetries: number;
 
@@ -117,27 +97,7 @@ type MfaContext = {
 
     /** Whether the user tried again with a fresh challenge after the app couldn't confirm the result, which stays unknown. */
     hasRetriedUnconfirmed: boolean;
-
-    /** Why each scenario action re-send in this flow happened, across every signed challenge. Reported with the outcome. */
-    resendReasons: ResendReason[];
-
-    /** Reason of the re-send still waiting for the network. Moved to `resendReasons` once its request goes out. */
-    pendingResendReason: ResendReason | undefined;
-
-    /** How many times the user tried again with a fresh challenge after the app couldn't confirm the result. */
-    userRetries: number;
 };
-
-/** The steps whose failure a fresh key registration can fix. */
-type RecoverableStep =
-    | typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.REGISTERING_KEY
-    | typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.SIGNING_CHALLENGE
-    | typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.EXECUTING_SCENARIO_ACTION;
-
-/** See `MfaContext.recoveredFrom`. */
-type RecoveredFrom = {reason: MultifactorAuthenticationReason; step: RecoverableStep};
-/** See `MfaContext.resendReasons`. */
-type ResendReason = ValueOf<typeof CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON>;
 
 /** See `MfaContext.promptPresentationPhase`. */
 type PromptPresentationPhase =
@@ -289,12 +249,9 @@ export type {
     MfaEvent,
     MfaModalState,
     MultifactorAuthenticationInitEvent,
-    RecoverableStep,
-    RecoveredFrom,
     RegisterCredentialInput,
     RegisterCredentialOutput,
     RequestRegistrationChallengeInput,
     RequestRegistrationChallengeOutput,
-    ResendReason,
     ValidateDeviceInput,
 };

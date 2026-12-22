@@ -30,7 +30,6 @@ function createFlowContext(overrides: Partial<MfaContext> = {}): MfaContext {
     return {
         accountID: initEvent.accountID,
         error: undefined,
-        scenarioName: initEvent.scenarioName,
         scenario: initEvent.scenario,
         payload: initEvent.payload,
         runScenarioAction: initEvent.runScenarioAction,
@@ -43,20 +42,14 @@ function createFlowContext(overrides: Partial<MfaContext> = {}): MfaContext {
         scenarioResponse: undefined,
         promptPresentationPhase: undefined,
         validateCodePresentationPhase: undefined,
-        registrationStateAtStart: initEvent.registrationStateAtStart,
-        isRegistrationComplete: false,
         isCancelConfirmed: false,
         cancelError: undefined,
         scenarioActionResult: undefined,
         scenarioActionAbortController: undefined,
         recoveryAttempts: 0,
-        recoveredFrom: undefined,
         challengeRetries: 0,
         resendAttempts: 0,
         hasRetriedUnconfirmed: false,
-        resendReasons: [],
-        pendingResendReason: undefined,
-        userRetries: 0,
         ...overrides,
     };
 }

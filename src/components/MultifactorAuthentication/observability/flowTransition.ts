@@ -2,7 +2,7 @@
  * Describes one step of the MFA flow for telemetry. It turns an event and the machine's new snapshot into a transition that holds
  * only what may leave the app, so nothing built on top of it can report a secret the event carried.
  */
-import type {MfaMachineEvent} from '@components/MultifactorAuthentication/machine/machineEvents';
+import type {MfaActorId, MfaMachineEvent} from '@components/MultifactorAuthentication/machine/machineEvents';
 import type mfaMachine from '@components/MultifactorAuthentication/machine/mfaMachine';
 
 import type {MultifactorAuthenticationReason} from '@libs/MultifactorAuthentication/shared/types';
@@ -13,14 +13,14 @@ import type {SnapshotFrom, StateValue} from 'xstate';
 
 const {MFA_STATE, REASON} = CONST.MULTIFACTOR_AUTHENTICATION;
 
-/** The steps with a request out, where the network decides whether its answer arrives. */
-const REQUEST_STEPS: ReadonlySet<string> = new Set([
-    MFA_STATE.REQUESTING_REGISTRATION_CHALLENGE,
-    MFA_STATE.REGISTERING_KEY,
-    MFA_STATE.SIGNING_CHALLENGE,
-    MFA_STATE.AWAITING_RESULT,
-    MFA_STATE.CANCELLING_IN_FLIGHT,
-    MFA_STATE.CANCELLING,
+/** The actor whose answer the flow waits for in each step with a request out. A cancel in flight keeps waiting for the scenario action. */
+const AWAITED_ACTORS = new Map<string, MfaActorId>([
+    [MFA_STATE.REQUESTING_REGISTRATION_CHALLENGE, 'requestRegistrationChallenge'],
+    [MFA_STATE.REGISTERING_KEY, 'registerCredential'],
+    [MFA_STATE.SIGNING_CHALLENGE, 'authorize'],
+    [MFA_STATE.AWAITING_RESULT, 'executeScenarioAction'],
+    [MFA_STATE.CANCELLING_IN_FLIGHT, 'executeScenarioAction'],
+    [MFA_STATE.CANCELLING, 'cancelScenario'],
 ]);
 
 type MfaSnapshot = SnapshotFrom<typeof mfaMachine>;
@@ -35,6 +35,8 @@ type FlowPosition = {
 
 /** What an event says about the step that ended with it. Only these fields of a result ever leave this module. */
 type StepResult = {
+    /** The actor that did the step's work. */
+    actorId: MfaActorId;
     hasFailed: boolean;
     reason?: MultifactorAuthenticationReason;
     httpStatusCode?: number;
@@ -75,20 +77,20 @@ function getPosition({value}: MfaSnapshot, previous: FlowPosition): FlowPosition
 /** Returns what the event says about a finished step, or undefined for an event that finishes none. */
 function getStepResult(event: MfaMachineEvent): StepResult | undefined {
     if ('error' in event) {
-        return {hasFailed: true, reason: REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION};
+        return {actorId: event.actorId, hasFailed: true, reason: REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION};
     }
     if (!('output' in event)) {
         return undefined;
     }
-    const {output} = event;
+    const {output, actorId} = event;
     if ('reason' in output) {
         // The cancel always returns the error the flow ends with, also when it did what the user asked for.
-        return {hasFailed: false, reason: output.reason, httpStatusCode: output.httpStatusCode};
+        return {actorId, hasFailed: false, reason: output.reason, httpStatusCode: output.httpStatusCode};
     }
     if ('success' in output && !output.success) {
-        return {hasFailed: true, reason: output.error.reason, httpStatusCode: output.error.httpStatusCode};
+        return {actorId, hasFailed: true, reason: output.error.reason, httpStatusCode: output.error.httpStatusCode};
     }
-    return {hasFailed: false};
+    return {actorId, hasFailed: false};
 }
 
 /** XState names a timer's event after the delay and the state's full path. The path repeats the step the flow left, so it is cut. */
@@ -98,8 +100,8 @@ function getEventName({type}: MfaMachineEvent): string {
 
 function getFlowTransition(event: MfaMachineEvent, snapshot: MfaSnapshot, from: FlowPosition): FlowTransition {
     const to = getPosition(snapshot, from);
-    return {eventName: getEventName(event), from, to, result: getStepResult(event), dependsOnNetwork: snapshot.hasTag('waitingForNetwork') || REQUEST_STEPS.has(to.step)};
+    return {eventName: getEventName(event), from, to, result: getStepResult(event), dependsOnNetwork: snapshot.hasTag('waitingForNetwork') || AWAITED_ACTORS.has(to.step)};
 }
 
-export {getFlowTransition, INITIAL_POSITION};
+export {AWAITED_ACTORS, getFlowTransition, INITIAL_POSITION};
 export type {FlowPosition, FlowTransition, MfaSnapshot};

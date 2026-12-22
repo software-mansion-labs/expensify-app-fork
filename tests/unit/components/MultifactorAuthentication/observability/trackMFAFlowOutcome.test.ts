@@ -27,12 +27,12 @@ const {info: mockLogInfo, warn: mockLogWarn} = jest.requireMock<{default: {info:
 
 const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
 const FLOW_EXIT = CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT;
-const RESEND_REASON = CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON;
+const MFA_STATE = CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE;
 const REGISTRATION_STATE: MFARegistrationStateSnapshot = {hasServerCredentials: true, hasLocalCredentials: true, hasEverAcceptedSoftPrompt: true};
 
 // The reveal scenarios put the card PIN and the PAN/expiration/CVV in the scenario response body, so
 // this exact object must never reach Sentry or the logs through any path out of the tracker.
-const RECOVERED_FROM = {reason: REASON.CLIENT_ERRORS.REGISTRATION_REQUIRED, step: CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.SIGNING_CHALLENGE};
+const RECOVERED_FROM = {reason: REASON.CLIENT_ERRORS.REGISTRATION_REQUIRED, step: MFA_STATE.SIGNING_CHALLENGE};
 const SECRET_BODY = {pin: '4321', pan: '4111111111111111', cvv: '737'};
 
 type FlowOutcomeContext = Parameters<typeof trackMFAFlowOutcome>[0];
@@ -40,6 +40,7 @@ type FlowOutcomeContext = Parameters<typeof trackMFAFlowOutcome>[0];
 function buildContext(overrides: Partial<FlowOutcomeContext> = {}): FlowOutcomeContext {
     return {
         exit: FLOW_EXIT.OUTCOME,
+        endedAt: MFA_STATE.AWAITING_RESULT,
         isSuccessful: true,
         scenario: CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.REVEAL_PIN,
         scenarioResponse: {httpStatusCode: 200, reason: undefined, message: undefined, body: SECRET_BODY},
@@ -51,8 +52,12 @@ function buildContext(overrides: Partial<FlowOutcomeContext> = {}): FlowOutcomeC
         recoveryAttempts: 0,
         recoveredFrom: undefined,
         challengeRetries: 0,
-        resendReasons: [],
+        resendsAfterNoResponse: 0,
+        resendsAfterTimeout: 0,
         userRetries: 0,
+        isCancelConfirmed: false,
+        scenarioActionDurationMs: 1000,
+        flowDurationMs: 5000,
         startState: REGISTRATION_STATE,
         endState: REGISTRATION_STATE,
         ...overrides,
@@ -136,25 +141,26 @@ describe('trackMFAFlowOutcome', () => {
     });
 
     it('reports the re-sends and retries a successful flow needed', () => {
-        // Given a flow that succeeded after a challenge retry, two re-sends and a user retry
-        const context = buildContext({challengeRetries: 1, resendReasons: [RESEND_REASON.NO_RESPONSE, RESEND_REASON.TIMEOUT], userRetries: 2});
+        // Given a flow that succeeded after a challenge retry, three re-sends and two user retries
+        const context = buildContext({challengeRetries: 1, resendsAfterNoResponse: 1, resendsAfterTimeout: 2, userRetries: 2});
 
         // When its outcome is tracked
         trackMFAFlowOutcome(context);
 
         // Then the success log carries all of them
         expect(mockLogInfo).toHaveBeenCalledWith('[MFA] MFA Flow Success', false, {
-            mfa: expect.objectContaining({challengeRetries: 1, resendReasons: [RESEND_REASON.NO_RESPONSE, RESEND_REASON.TIMEOUT], userRetries: 2}),
+            mfa: expect.objectContaining({challengeRetries: 1, resendsAfterNoResponse: 1, resendsAfterTimeout: 2, userRetries: 2}),
         });
     });
 
     it('reports the re-sends and retries a failed flow went through', () => {
-        // Given a flow that failed after a challenge retry, two re-sends and a user retry
+        // Given a flow that failed after a challenge retry, three re-sends and two user retries
         const context = buildContext({
             isSuccessful: false,
             error: createLocalMFAError(REASON.LOCAL_ERRORS.UNCONFIRMED, 'failed after re-sends'),
             challengeRetries: 1,
-            resendReasons: [RESEND_REASON.NO_RESPONSE, RESEND_REASON.TIMEOUT],
+            resendsAfterNoResponse: 1,
+            resendsAfterTimeout: 2,
             userRetries: 2,
         });
 
@@ -165,7 +171,7 @@ describe('trackMFAFlowOutcome', () => {
         expect(mockCaptureMessage).toHaveBeenCalledWith(
             expect.any(String),
             expect.objectContaining({
-                extra: expect.objectContaining({challengeRetries: 1, resendReasons: [RESEND_REASON.NO_RESPONSE, RESEND_REASON.TIMEOUT], userRetries: 2}),
+                extra: expect.objectContaining({challengeRetries: 1, resendsAfterNoResponse: 1, resendsAfterTimeout: 2, userRetries: 2}),
             }),
         );
     });
@@ -220,6 +226,7 @@ describe('trackMFAFlowOutcome', () => {
         // field fail compilation until its attributes are listed here.
         const context = {
             exit: FLOW_EXIT.OUTCOME,
+            endedAt: MFA_STATE.CANCELLING_IN_FLIGHT,
             isSuccessful: false,
             scenario: CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.REVEAL_PIN,
             scenarioResponse: {httpStatusCode: 403, reason: REASON.CLIENT_ERRORS.UNRECOGNIZED, message: 'reveal refused', body: SECRET_BODY},
@@ -231,13 +238,18 @@ describe('trackMFAFlowOutcome', () => {
             recoveryAttempts: 1,
             recoveredFrom: RECOVERED_FROM,
             challengeRetries: 2,
-            resendReasons: [RESEND_REASON.TIMEOUT],
+            resendsAfterNoResponse: 4,
+            resendsAfterTimeout: 5,
             userRetries: 3,
+            isCancelConfirmed: true,
+            scenarioActionDurationMs: 6000,
+            flowDurationMs: 7000,
             startState: {hasServerCredentials: false, hasLocalCredentials: true, hasEverAcceptedSoftPrompt: false},
             endState: {hasServerCredentials: true, hasLocalCredentials: false, hasEverAcceptedSoftPrompt: true},
         } satisfies FlowOutcomeContext;
         const attributesByField = {
             exit: [['mfa.exit', FLOW_EXIT.OUTCOME]],
+            endedAt: [['mfa.endedAt', MFA_STATE.CANCELLING_IN_FLIGHT]],
             isSuccessful: [['mfa.isSuccessful', false]],
             scenario: [['mfa.scenario', context.scenario]],
             scenarioResponse: [
@@ -261,8 +273,12 @@ describe('trackMFAFlowOutcome', () => {
                 ['mfa.recoveredFrom.step', RECOVERED_FROM.step],
             ],
             challengeRetries: [['mfa.challengeRetries', 2]],
-            resendReasons: [['mfa.resendReasons', [RESEND_REASON.TIMEOUT]]],
+            resendsAfterNoResponse: [['mfa.resendsAfterNoResponse', 4]],
+            resendsAfterTimeout: [['mfa.resendsAfterTimeout', 5]],
             userRetries: [['mfa.userRetries', 3]],
+            isCancelConfirmed: [['mfa.isCancelConfirmed', true]],
+            scenarioActionDurationMs: [['mfa.scenarioActionDurationMs', 6000]],
+            flowDurationMs: [['mfa.flowDurationMs', 7000]],
             startState: [
                 ['mfa.startState.hasServerCredentials', false],
                 ['mfa.startState.hasLocalCredentials', true],
@@ -284,9 +300,9 @@ describe('trackMFAFlowOutcome', () => {
         const [, forwardedAttributes = {}] = mockSentryLogger.warn.mock.calls.at(0) ?? [];
         expect(forwardedAttributes).toEqual(Object.fromEntries(Object.values(attributesByField).flat()));
 
-        // And each one is a scalar, since Sentry can't filter by an array. `resendReasons` is the one known exception.
+        // And each one is a scalar, since Sentry can't filter by an array
         const nonScalarAttributes = Object.keys(forwardedAttributes).filter((attribute) => typeof forwardedAttributes[attribute] === 'object');
-        expect(nonScalarAttributes).toEqual(['mfa.resendReasons']);
+        expect(nonScalarAttributes).toEqual([]);
 
         // And the Sentry event carries the same fields, so an issue can be read without looking up its log line
         expect(mockCaptureMessage).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({extra: parameters?.mfa}));
