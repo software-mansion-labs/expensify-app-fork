@@ -12,12 +12,18 @@ import type {FlowPosition, FlowTransition} from './flowTransition';
 
 import {AWAITED_ACTORS, INITIAL_POSITION} from './flowTransition';
 
-const {MFA_STATE} = CONST.MULTIFACTOR_AUTHENTICATION;
+const {MFA_STATE, REASON} = CONST.MULTIFACTOR_AUTHENTICATION;
 
 const CANCEL_STEPS: ReadonlySet<string> = new Set([MFA_STATE.CANCELLING, MFA_STATE.CANCELLING_IN_FLIGHT]);
 
 /** One request from the moment it goes out until its answer comes or the flow stops waiting for it. */
-type Wait = {actorId: MfaActorId; startedAt: number};
+type Wait = {
+    actorId: MfaActorId;
+    startedAt: number;
+
+    /** Whether the device was online for the whole wait so far. */
+    wasOnline: boolean;
+};
 
 type ResendCounter = 'resendsAfterNoResponse' | 'resendsAfterTimeout';
 
@@ -39,6 +45,12 @@ type FlowHistory = Record<ResendCounter, number> & {
     cancelledAt: string | undefined;
     wait: Wait | undefined;
     scenarioActionDurationMs: number | undefined;
+
+    /** Whether the device was online for the whole of the last wait whose answer was lost. Undefined when no answer was. */
+    wasOnlineThroughLostWait: boolean | undefined;
+
+    /** The same for the last lost scenario action. It is kept apart, because a challenge lost later says nothing about that action. */
+    wasOnlineThroughLostAction: boolean | undefined;
 };
 
 function createFlowHistory(): FlowHistory {
@@ -54,6 +66,8 @@ function createFlowHistory(): FlowHistory {
         cancelledAt: undefined,
         wait: undefined,
         scenarioActionDurationMs: undefined,
+        wasOnlineThroughLostWait: undefined,
+        wasOnlineThroughLostAction: undefined,
     };
 }
 
@@ -80,17 +94,34 @@ function getResends(history: FlowHistory, {from, to, result}: FlowTransition): P
 function getWait({wait}: FlowHistory, {from, to, result}: FlowTransition): Wait | undefined {
     const actorId = AWAITED_ACTORS.get(to.step);
     if (actorId && actorId !== AWAITED_ACTORS.get(from.step)) {
-        return {actorId, startedAt: Date.now()};
+        return {actorId, startedAt: Date.now(), wasOnline: !to.isOffline};
     }
     // A confirmed cancel can hold the scenario action's answer and stay in its step, although that wait is over.
-    return actorId === wait?.actorId && result?.actorId !== wait?.actorId ? wait : undefined;
+    if (!wait || wait.actorId !== actorId || wait.actorId === result?.actorId) {
+        return undefined;
+    }
+    return {...wait, wasOnline: wait.wasOnline && !to.isOffline};
+}
+
+/**
+ * Whether the wait that just ended got no answer. A request that failed on the way says so in its result. The flow can also give
+ * up on a scenario action that is still running, on a timeout or because the user left.
+ */
+function isAnswerLost({actorId}: Wait, {result}: FlowTransition): boolean {
+    if (result?.actorId === actorId) {
+        return result.reason === REASON.LOCAL_ERRORS.NO_RESPONSE;
+    }
+    return actorId === 'executeScenarioAction';
 }
 
 /** Returns the history after one more transition. `recoveryAttempts` comes from the machine, which limits them. */
 function addToHistory(history: FlowHistory, transition: FlowTransition, recoveryAttempts: number): FlowHistory {
     const {eventName, from, to, result} = transition;
     const wait = getWait(history, transition);
-    const hasScenarioActionEnded = history.wait?.actorId === 'executeScenarioAction' && wait !== history.wait;
+    const endedWait = history.wait && history.wait.actorId !== wait?.actorId ? history.wait : undefined;
+    const endedAction = endedWait?.actorId === 'executeScenarioAction' ? endedWait : undefined;
+    const lostWait = endedWait && isAnswerLost(endedWait, transition) ? endedWait : undefined;
+    const lostAction = lostWait && endedAction;
 
     return {
         ...history,
@@ -101,15 +132,26 @@ function addToHistory(history: FlowHistory, transition: FlowTransition, recovery
         userRetries: history.userRetries + (eventName === 'RETRY_WITH_NEW_CHALLENGE' && to.step !== from.step ? 1 : 0),
         cancelledAt: CANCEL_STEPS.has(to.step) && !CANCEL_STEPS.has(from.step) ? from.step : history.cancelledAt,
         wait,
-        scenarioActionDurationMs: hasScenarioActionEnded && history.wait ? Date.now() - history.wait.startedAt : history.scenarioActionDurationMs,
+        scenarioActionDurationMs: endedAction ? Date.now() - endedAction.startedAt : history.scenarioActionDurationMs,
+        wasOnlineThroughLostWait: lostWait ? lostWait.wasOnline : history.wasOnlineThroughLostWait,
+        wasOnlineThroughLostAction: lostAction ? lostAction.wasOnline : history.wasOnlineThroughLostAction,
     };
+}
+
+/** Whether the device was online while the answer behind this error was lost. Undefined for an error no lost answer explains. */
+function getWasOnlineThroughWait({wasOnlineThroughLostWait, wasOnlineThroughLostAction}: FlowHistory, reason: MultifactorAuthenticationReason | undefined): boolean | undefined {
+    if (reason === REASON.LOCAL_ERRORS.UNCONFIRMED) {
+        return wasOnlineThroughLostAction;
+    }
+    return reason === REASON.LOCAL_ERRORS.NO_RESPONSE ? wasOnlineThroughLostWait : undefined;
 }
 
 /**
  * Sums the history up for the outcome.
  * @param lastStep The step the flow was in before the event that ended it.
+ * @param reason The error the flow ended with.
  */
-function summarizeHistory(history: FlowHistory, lastStep: string) {
+function summarizeHistory(history: FlowHistory, lastStep: string, reason: MultifactorAuthenticationReason | undefined) {
     const {startedAt, isRegistrationComplete, recoveredFrom, userRetries, resendsAfterNoResponse, resendsAfterTimeout, cancelledAt, wait, scenarioActionDurationMs} = history;
     const now = Date.now();
     return {
@@ -123,6 +165,7 @@ function summarizeHistory(history: FlowHistory, lastStep: string) {
         // An action still running when the flow is cut off counts up to that moment.
         scenarioActionDurationMs: wait?.actorId === 'executeScenarioAction' ? now - wait.startedAt : scenarioActionDurationMs,
         flowDurationMs: now - startedAt,
+        wasOnlineThroughWait: getWasOnlineThroughWait(history, reason),
     };
 }
 

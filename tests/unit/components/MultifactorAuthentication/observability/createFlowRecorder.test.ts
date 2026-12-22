@@ -2,6 +2,7 @@ import type {MFARegistrationStateSnapshot} from '@components/MultifactorAuthenti
 import type {MfaMachineEvent} from '@components/MultifactorAuthentication/machine/machineEvents';
 import createFlowRecorder from '@components/MultifactorAuthentication/observability/createFlowRecorder';
 
+import type {MFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import {createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
 
 import CONST from '@src/CONST';
@@ -539,6 +540,153 @@ describe('createFlowRecorder', () => {
 
             // Then there is no action time, rather than a zero that would pull the average down
             expect(outcome).toMatchObject({scenarioActionDurationMs: undefined, endedAt: MFA_STATE.SIGNING_CHALLENGE});
+        });
+    });
+
+    describe('lost answers', () => {
+        const {REQUEST_TIMEOUT_MS, RETRY_DELAY_MS, CANCEL_TIMEOUT_MS} = CONST.MULTIFACTOR_AUTHENTICATION;
+        const LOST: {success: false; error: MFAError} = {success: false, error: MFA_TEST_LOST_ANSWER_ERROR};
+        const LOST_ACTION_EVENT = createActorDoneEvent('executeScenarioAction', LOST);
+        const LOST_CHALLENGE_EVENT = createActorDoneEvent('authorize', LOST);
+        const LEAVE_EVENT: MfaMachineEvent = {type: 'REQUEST_CANCEL'};
+        const GO_OFFLINE: MfaMachineEvent = {type: 'NETWORK_OFFLINE'};
+        const GO_ONLINE: MfaMachineEvent = {type: 'NETWORK_ONLINE'};
+        const NEW_USER_EVENTS: MfaMachineEvent[] = [
+            createInitEvent(),
+            createActorDoneEvent('validateDevice', {success: true}),
+            createActorDoneEvent('loadRegistrationState', {hasServerCredentials: false, hasLocalCredentials: false, hasEverAcceptedSoftPrompt: false}),
+            {type: 'VALIDATE_CODE_ENTERED', validateCode: MFA_TEST_VALIDATE_CODE},
+        ];
+
+        /** Runs a flow of events and pauses, given in milliseconds, and returns the data of its only outcome. */
+        async function runFlow(script: Array<MfaMachineEvent | number>) {
+            const clock = new SimulatedClock();
+            const actor = startPendingFlowActor({inspect: createFlowRecorder(), clock});
+            for (const eventOrPause of script) {
+                if (typeof eventOrPause === 'number') {
+                    clock.increment(eventOrPause);
+                } else {
+                    actor.send(eventOrPause);
+                }
+            }
+            await waitForBatchedUpdates();
+            const outcomes = getOutcomes();
+            actor.stop();
+            expect(outcomes).toHaveLength(1);
+            return outcomes.at(0)?.data;
+        }
+
+        const NETWORKS = [
+            {network: 'online', during: [], wasOnlineThroughWait: true, failureClassification: 'anomalous'},
+            {network: 'offline until the end', during: [GO_OFFLINE], wasOnlineThroughWait: false, failureClassification: 'routine'},
+            {network: 'offline for a moment', during: [GO_OFFLINE, GO_ONLINE], wasOnlineThroughWait: false, failureClassification: 'routine'},
+        ];
+        const REQUESTS = [
+            {request: 'the registration challenge', before: NEW_USER_EVENTS, lostEvent: createActorDoneEvent('requestRegistrationChallenge', LOST)},
+            {
+                request: 'the key registration',
+                before: [
+                    ...NEW_USER_EVENTS,
+                    createActorDoneEvent('requestRegistrationChallenge', {success: true, challenge: MFA_TEST_REGISTRATION_CHALLENGE}),
+                    {type: 'SOFT_PROMPT_APPROVED'} as const,
+                    createActorDoneEvent('createCredential', {success: true, keyInfo: MFA_TEST_KEY_INFO}),
+                ],
+                lostEvent: createActorDoneEvent('registerCredential', LOST),
+            },
+            {
+                request: 'the cancel',
+                before: [createInitEvent(), {type: 'REQUEST_CANCEL'} as const, {type: 'CONFIRM_CANCEL'} as const],
+                lostEvent: createActorDoneEvent('cancelScenario', MFA_TEST_LOST_ANSWER_ERROR),
+            },
+        ];
+
+        it.each(REQUESTS.flatMap((request) => NETWORKS.map((network) => ({...request, ...network}))))(
+            'reports a lost answer to $request as $failureClassification when the device was $network',
+            async ({before, during, lostEvent, wasOnlineThroughWait, failureClassification}) => {
+                // Given the request is out, and the network does this while it waits
+                // When its answer is lost
+                const outcome = await runFlow([...before, ...during, lostEvent]);
+
+                // Then only a loss with the device online the whole time asks for attention, because a dropped connection explains the others
+                expect(outcome).toMatchObject({error: {reason: REASON.LOCAL_ERRORS.NO_RESPONSE}, wasOnlineThroughWait, failureClassification});
+            },
+        );
+
+        it('judges a lost challenge by its last request, since every retry starts a new wait', async () => {
+            // Given a first challenge lost offline and requested again online
+            // When the last retry is lost online
+            const retries = Array.from({length: CONST.MULTIFACTOR_AUTHENTICATION.MAX_CHALLENGE_RETRIES}, () => [RETRY_DELAY_MS, LOST_CHALLENGE_EVENT]).flat();
+            const outcome = await runFlow([...START_EVENTS, GO_OFFLINE, LOST_CHALLENGE_EVENT, GO_ONLINE, ...retries]);
+
+            // Then the first drop doesn't excuse it
+            expect(outcome).toMatchObject({error: {reason: REASON.LOCAL_ERRORS.NO_RESPONSE}, wasOnlineThroughWait: true, failureClassification: 'anomalous'});
+        });
+
+        it.each([
+            {description: 'both requests hung online', script: [REQUEST_TIMEOUT_MS, RETRY_DELAY_MS, REQUEST_TIMEOUT_MS, LEAVE_EVENT], wasOnlineThroughWait: true},
+            {description: 'the re-sent request was lost offline', script: [LOST_ACTION_EVENT, RETRY_DELAY_MS, GO_OFFLINE, LOST_ACTION_EVENT, LEAVE_EVENT], wasOnlineThroughWait: false},
+            {description: 'the user left offline with the request out', script: [GO_OFFLINE, LEAVE_EVENT], wasOnlineThroughWait: false},
+            {
+                description: 'a cancel in flight ran out of time online',
+                script: [{type: 'REQUEST_CANCEL'} as const, {type: 'CONFIRM_CANCEL'} as const, CANCEL_TIMEOUT_MS, LEAVE_EVENT],
+                wasOnlineThroughWait: true,
+            },
+            {
+                description: 'the device went offline during a cancel in flight',
+                script: [{type: 'REQUEST_CANCEL'} as const, {type: 'CONFIRM_CANCEL'} as const, GO_OFFLINE, GO_ONLINE, CANCEL_TIMEOUT_MS, LEAVE_EVENT],
+                wasOnlineThroughWait: false,
+            },
+            {
+                description: 'the action was lost online and the challenge of a retry offline',
+                script: [
+                    LOST_ACTION_EVENT,
+                    RETRY_DELAY_MS,
+                    LOST_ACTION_EVENT,
+                    {type: 'RETRY_WITH_NEW_CHALLENGE'} as const,
+                    LOST_CHALLENGE_EVENT,
+                    RETRY_DELAY_MS,
+                    GO_OFFLINE,
+                    LOST_CHALLENGE_EVENT,
+                    LEAVE_EVENT,
+                ],
+                wasOnlineThroughWait: true,
+            },
+            {
+                description: 'the action was lost offline and the challenge of a retry online',
+                script: [
+                    LOST_ACTION_EVENT,
+                    RETRY_DELAY_MS,
+                    GO_OFFLINE,
+                    LOST_ACTION_EVENT,
+                    GO_ONLINE,
+                    {type: 'RETRY_WITH_NEW_CHALLENGE'} as const,
+                    LOST_CHALLENGE_EVENT,
+                    RETRY_DELAY_MS,
+                    LOST_CHALLENGE_EVENT,
+                    LEAVE_EVENT,
+                ],
+                wasOnlineThroughWait: false,
+            },
+        ])('judges an unconfirmed result by the lost scenario action when $description', async ({script, wasOnlineThroughWait}) => {
+            // Given the scenario action is out
+            // When its result stays unknown this way and the user leaves
+            const outcome = await runFlow([...START_EVENTS, SIGNED_EVENT, ...script]);
+
+            // Then the network during that action decides, since no other request can say what happened to it
+            expect(outcome).toMatchObject({
+                error: {reason: REASON.LOCAL_ERRORS.UNCONFIRMED},
+                wasOnlineThroughWait,
+                failureClassification: wasOnlineThroughWait ? 'anomalous' : 'routine',
+            });
+        });
+
+        it('says nothing about the network when the flow failed for another reason', async () => {
+            // Given a scenario action lost offline and re-sent
+            // When the server rejects the re-sent one
+            const outcome = await runFlow([...START_EVENTS, SIGNED_EVENT, GO_OFFLINE, LOST_ACTION_EVENT, RETRY_DELAY_MS, GO_ONLINE, FAILED_EVENT]);
+
+            // Then the earlier loss doesn't show, because it isn't why the flow failed
+            expect(outcome).toMatchObject({error: {reason: MFA_TEST_SCENARIO_ACTION_ERROR.reason}, wasOnlineThroughWait: undefined});
         });
     });
 

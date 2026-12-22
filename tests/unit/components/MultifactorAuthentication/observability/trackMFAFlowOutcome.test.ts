@@ -58,6 +58,7 @@ function buildContext(overrides: Partial<FlowOutcomeContext> = {}): FlowOutcomeC
         isCancelConfirmed: false,
         scenarioActionDurationMs: 1000,
         flowDurationMs: 5000,
+        wasOnlineThroughWait: undefined,
         startState: REGISTRATION_STATE,
         endState: REGISTRATION_STATE,
         ...overrides,
@@ -190,6 +191,35 @@ describe('trackMFAFlowOutcome', () => {
         expect(mockCaptureMessage).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({extra: expect.objectContaining({failureClassification: 'anomalous'})}));
     });
 
+    it.each(
+        [REASON.LOCAL_ERRORS.NO_RESPONSE, REASON.LOCAL_ERRORS.UNCONFIRMED].flatMap((reason) => [
+            {reason, wasOnlineThroughWait: false, classification: 'routine', issueCount: 0},
+            {reason, wasOnlineThroughWait: true, classification: 'anomalous', issueCount: 1},
+            {reason, wasOnlineThroughWait: undefined, classification: 'anomalous', issueCount: 1},
+        ]),
+    )('classifies "$reason" as $classification when wasOnlineThroughWait is $wasOnlineThroughWait', ({reason, wasOnlineThroughWait, classification, issueCount}) => {
+        // Given a flow that ended because an answer was lost
+        const context = buildContext({isSuccessful: false, error: createLocalMFAError(reason, 'lost'), wasOnlineThroughWait});
+
+        // When its outcome is tracked
+        trackMFAFlowOutcome(context);
+
+        // Then only a known lost connection stays quiet, because missing data must not hide a server that hangs
+        expect(everythingReported()).toContain(`"failureClassification":"${classification}"`);
+        expect(mockCaptureMessage).toHaveBeenCalledTimes(issueCount);
+    });
+
+    it('keeps an error the server answered with anomalous, whatever the network did', () => {
+        // Given a server error in a flow marked as offline during a wait
+        const context = buildContext({isSuccessful: false, error: createMFAErrorFromApiResponse(500, REASON.SERVER_ERRORS.UNRECOGNIZED, 'server failed'), wasOnlineThroughWait: false});
+
+        // When its outcome is tracked
+        trackMFAFlowOutcome(context);
+
+        // Then it still opens an issue, since an answer that came can't be blamed on the connection
+        expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
+    });
+
     it.each(getAllReasons(REASON))('gives "%s" one class, one log level and at most one Sentry issue', (reason) => {
         // Given a flow that failed with a reason, which must belong to exactly one class so its level isn't an accident
         const [failureClass, ...otherClasses] = FAILURE_CLASSES.filter(({reasons}) => reasons.has(reason));
@@ -244,6 +274,7 @@ describe('trackMFAFlowOutcome', () => {
             isCancelConfirmed: true,
             scenarioActionDurationMs: 6000,
             flowDurationMs: 7000,
+            wasOnlineThroughWait: true,
             startState: {hasServerCredentials: false, hasLocalCredentials: true, hasEverAcceptedSoftPrompt: false},
             endState: {hasServerCredentials: true, hasLocalCredentials: false, hasEverAcceptedSoftPrompt: true},
         } satisfies FlowOutcomeContext;
@@ -279,6 +310,7 @@ describe('trackMFAFlowOutcome', () => {
             isCancelConfirmed: [['mfa.isCancelConfirmed', true]],
             scenarioActionDurationMs: [['mfa.scenarioActionDurationMs', 6000]],
             flowDurationMs: [['mfa.flowDurationMs', 7000]],
+            wasOnlineThroughWait: [['mfa.wasOnlineThroughWait', true]],
             startState: [
                 ['mfa.startState.hasServerCredentials', false],
                 ['mfa.startState.hasLocalCredentials', true],

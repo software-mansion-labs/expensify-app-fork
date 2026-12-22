@@ -11,6 +11,12 @@ import type {ValueOf} from 'type-fest';
 
 import * as Sentry from '@sentry/react-native';
 
+/** The reasons a flow ends with when an answer never came. */
+const LOST_ANSWER_REASONS = new Set<MultifactorAuthenticationReason>([
+    CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE,
+    CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNCONFIRMED,
+]);
+
 type FailureClassification = 'routine' | 'alternative_outcome' | 'anomalous' | 'unclassified';
 
 type MFAFlowExit = ValueOf<typeof CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT>;
@@ -54,6 +60,9 @@ type MFAFlowOutcome = {
     /** From the start of the flow to its outcome, including the time it waited on the user. */
     flowDurationMs: number;
 
+    /** Whether the device was online for the whole wait whose lost answer ended the flow. Undefined when no lost answer did. */
+    wasOnlineThroughWait: boolean | undefined;
+
     /** Left out once another session is active, since the outcome then lands in that session's logs. */
     startState?: MFARegistrationStateSnapshot;
 
@@ -61,13 +70,18 @@ type MFAFlowOutcome = {
     endState?: MFARegistrationStateSnapshot;
 };
 
-function classifyFailure({exit, error}: MFAFlowOutcome): FailureClassification {
+function classifyFailure({exit, error, wasOnlineThroughWait}: MFAFlowOutcome): FailureClassification {
     // Nothing failed here: the flow was interrupted from outside.
     if (exit === CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.ACCOUNT_CHANGED || exit === CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.STOPPED) {
         return 'routine';
     }
     if (!error) {
         return 'unclassified';
+    }
+    // An answer lost while the device was offline is the user's connection, not a bug. Missing data doesn't count as offline, so a
+    // mistake in tracking the wait shows up as an issue instead of hiding one.
+    if (LOST_ANSWER_REASONS.has(error.reason) && wasOnlineThroughWait === false) {
+        return 'routine';
     }
     if (CONST.MULTIFACTOR_AUTHENTICATION.ROUTINE_FAILURES.has(error.reason)) {
         return 'routine';
@@ -121,6 +135,7 @@ function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
         isCancelConfirmed: outcome.isCancelConfirmed,
         scenarioActionDurationMs: outcome.scenarioActionDurationMs,
         flowDurationMs: outcome.flowDurationMs,
+        wasOnlineThroughWait: outcome.wasOnlineThroughWait,
         startState: outcome.startState,
         endState: outcome.endState,
     };

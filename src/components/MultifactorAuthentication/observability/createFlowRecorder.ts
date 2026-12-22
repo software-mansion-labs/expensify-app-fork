@@ -145,7 +145,7 @@ async function reportOutcome(flow: FlowRecord, context: MfaContext, exit: MFAFlo
         recoveryAttempts: context.recoveryAttempts,
         challengeRetries: context.challengeRetries,
         isCancelConfirmed: context.isCancelConfirmed,
-        ...summarizeHistory(flow.history, lastStep),
+        ...summarizeHistory(flow.history, lastStep, error?.reason),
     };
     const hasSessionChanged = () => exit === FLOW_EXIT.ACCOUNT_CHANGED || getCurrentUserEmail() !== sessionEmail;
 
