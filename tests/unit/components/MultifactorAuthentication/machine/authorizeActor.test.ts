@@ -295,7 +295,7 @@ describe('authorize actor', () => {
         await runAuthorizeActor();
 
         // Then it is the actor's only breadcrumb, since the flow recorder sees everything but the moment between the challenge and the ceremony
-        expect(mockAddMFABreadcrumb.mock.calls).toEqual([['Authorization challenge received']]);
+        expect(mockAddMFABreadcrumb.mock.calls).toEqual([['Signing challenge received']]);
     });
 });
 

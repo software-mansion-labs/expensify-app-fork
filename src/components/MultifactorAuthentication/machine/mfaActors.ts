@@ -89,7 +89,7 @@ const authorizeActor = fromPromise<AuthorizeOutput, AuthorizeInput>(async ({inpu
         return {success: false, error: createMFAErrorFromApiResponse(httpStatusCode, reason, message)};
     }
     // The challenge and the ceremony share this actor, so the flow recorder can't tell which of them a failure came from.
-    addMFABreadcrumb('Authorization challenge received');
+    addMFABreadcrumb('Signing challenge received');
 
     // The flow may have been cancelled, or the cancel confirmation opened, while the challenge request was
     // in flight. Skip opening the platform dialog rather than prompting for a ceremony nobody is waiting on.

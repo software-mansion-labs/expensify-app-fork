@@ -278,7 +278,7 @@ describe('createFlowRecorder', () => {
                 {...shared, from: MFA_STATE.CLOSED, to: MFA_STATE.VALIDATING_DEVICE, event: 'INIT'},
                 {...shared, from: MFA_STATE.VALIDATING_DEVICE, to: MFA_STATE.DECIDING_REGISTRATION, event: 'xstate.done.actor.validateDevice'},
                 {...shared, from: MFA_STATE.DECIDING_REGISTRATION, to: MFA_STATE.SIGNING_CHALLENGE, event: 'xstate.done.actor.loadRegistrationState'},
-                {...shared, from: MFA_STATE.SIGNING_CHALLENGE, to: MFA_STATE.AWAITING_RESULT, event: 'xstate.done.actor.authorize'},
+                {...shared, from: MFA_STATE.SIGNING_CHALLENGE, to: MFA_STATE.AWAITING_RESULT, event: 'xstate.done.actor.signChallenge'},
                 {
                     ...shared,
                     level: 'error',

@@ -106,9 +106,12 @@ function getStepResult(event: MfaMachineEvent): StepResult | undefined {
     return {actorId, hasFailed: false};
 }
 
-/** XState names a timer's event after the delay and the state's full path. The path repeats the step the flow left, so it is cut. */
+/**
+ * XState names a timer's event after the delay and the state's full path. The path repeats the step the flow left, so it is cut.
+ * Sentry's data scrubber replaces a breadcrumb value containing "auth" with [Filtered], so the signing actor is renamed.
+ */
 function getEventName(type: MfaMachineEvent['type']): string {
-    return type.startsWith('xstate.after.') ? type.split('.').slice(0, 3).join('.') : type;
+    return type.startsWith('xstate.after.') ? type.split('.').slice(0, 3).join('.') : type.replace(/\.authorize$/, '.signChallenge');
 }
 
 /**
