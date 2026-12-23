@@ -754,6 +754,8 @@ export default {
     humptyDumptyHeight: 165,
     magnifyingGlassSpyMouthClosedWidth: 161,
     magnifyingGlassSpyMouthClosedHeight: 169,
+    laptopWithSecondScreenSyncWidth: 272,
+    laptopWithSecondScreenSyncHeight: 187,
 
     // Odometer photo information container
     leftPositionOdometerPhotoInformationContainer: 20,

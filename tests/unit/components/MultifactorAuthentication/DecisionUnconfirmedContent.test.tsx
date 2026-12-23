@@ -118,27 +118,27 @@ describe('the MFA "couldn\'t confirm" screen', () => {
         // When the re-sent answer is lost too
         await settle(() => executeScenarioActionControl.resolve(LOST));
 
-        // Then the screen says the result is unknown and offers trying again or closing
+        // Then the screen says the result is unknown and offers trying again or cancelling
         expect(screen.getByTestId(TEST_ID.UNCONFIRMED_SCREEN)).toBeOnTheScreen();
         expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.title'))).toBeOnTheScreen();
         expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.retrySubtitle'))).toBeOnTheScreen();
         expect(screen.getByTestId(TEST_ID.UNCONFIRMED_RETRY_BUTTON)).toBeOnTheScreen();
-        expect(screen.getByText(translateLocal('common.close'))).toBeOnTheScreen();
+        expect(screen.getByText(translateLocal('common.cancel'))).toBeOnTheScreen();
     });
 
-    it("offers only acknowledging for a scenario that isn't idempotent, with the scenario's own copy", async () => {
+    it("offers only acknowledging for a scenario that isn't idempotent", async () => {
         // When the card order's answer is lost
         await loseAnswer((executeScenario) => executeScenario(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.SET_PIN_ORDER_CARD, CARD_ORDER_PAYLOAD));
 
-        // Then nothing is re-sent, and the screen uses the card order copy and offers no retry, since a second order could run next to the first one
+        // Then nothing is re-sent, and the screen asks the user to check and offers no retry, since a second order could run next to the first one
         expect(screen.getByTestId(TEST_ID.UNCONFIRMED_SCREEN)).toBeOnTheScreen();
-        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.cardOrder.title'))).toBeOnTheScreen();
-        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.cardOrder.checkSubtitle'))).toBeOnTheScreen();
+        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.title'))).toBeOnTheScreen();
+        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.checkSubtitle'))).toBeOnTheScreen();
         expect(screen.queryByTestId(TEST_ID.UNCONFIRMED_RETRY_BUTTON)).not.toBeOnTheScreen();
         expect(screen.getByText(translateLocal('common.buttonConfirm'))).toBeOnTheScreen();
     });
 
-    it("keeps the scenario's title but not its Try again copy when a confirmed cancel left no retry", async () => {
+    it("doesn't ask to try again when a confirmed cancel left no retry", async () => {
         // Given the user confirmed cancelling an approve that was already out
         await sendScenarioAction((executeScenario) => executeScenario(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.AUTHORIZE_TRANSACTION, {transactionID: '1'}));
         fireEvent.press(screen.getByTestId(TEST_ID.MODAL_BACKDROP));
@@ -151,9 +151,9 @@ describe('the MFA "couldn\'t confirm" screen', () => {
         await settle(() => executeScenarioActionControl.resolve(LOST));
 
         // Then the screen offers no retry, so it can't tell the user to try again
-        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.decision.title'))).toBeOnTheScreen();
+        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.title'))).toBeOnTheScreen();
         expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.checkSubtitle'))).toBeOnTheScreen();
-        expect(screen.queryByText(translateLocal('multifactorAuthentication.unconfirmed.decision.retrySubtitle'))).not.toBeOnTheScreen();
+        expect(screen.queryByText(translateLocal('multifactorAuthentication.unconfirmed.retrySubtitle'))).not.toBeOnTheScreen();
         expect(screen.queryByTestId(TEST_ID.UNCONFIRMED_RETRY_BUTTON)).not.toBeOnTheScreen();
         expect(screen.getByText(translateLocal('common.buttonConfirm'))).toBeOnTheScreen();
     });
@@ -179,11 +179,11 @@ describe('the MFA "couldn\'t confirm" screen', () => {
         expect(screen.getByText(translateLocal('multifactorAuthentication.biometricsTest.authenticationSuccessful'))).toBeOnTheScreen();
     });
 
-    it('ends the flow without an outcome screen when Close is pressed', async () => {
+    it('ends the flow without an outcome screen when Cancel is pressed', async () => {
         // Given the screen is up
         await openUnconfirmedScreenAfterResend((executeScenario) => executeScenario(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.BIOMETRICS_TEST));
 
-        // When the user presses Close
+        // When the user presses Cancel
         fireEvent.press(screen.getByTestId(TEST_ID.UNCONFIRMED_CLOSE_BUTTON));
         await waitForBatchedUpdatesWithAct();
 
