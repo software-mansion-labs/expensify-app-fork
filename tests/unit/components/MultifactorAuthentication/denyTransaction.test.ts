@@ -88,7 +88,7 @@ describe('denyTransaction', () => {
         makeRequestMock.mockResolvedValueOnce(DENIED);
 
         // When the user denies
-        const result = await denyTransaction({transactionID: TRANSACTION_ID});
+        const result = await denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
 
         // Then the deny goes out once and the flow sees the answer
         expect(makeRequestMock).toHaveBeenCalledTimes(1);
@@ -100,7 +100,7 @@ describe('denyTransaction', () => {
         makeRequestMock.mockResolvedValueOnce({jsonCode: CONST.HTTP_STATUS.INTERNAL_SERVER_ERROR, message: CONST.ERROR.EXPENSIFY_SERVICE_INTERRUPTED});
 
         // When the user denies
-        const result = await denyTransaction({transactionID: TRANSACTION_ID});
+        const result = await denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
 
         // Then the deny goes out once, since the server did get it, and the flow sees the error
         expect(makeRequestMock).toHaveBeenCalledTimes(1);
@@ -112,7 +112,7 @@ describe('denyTransaction', () => {
         makeRequestMock.mockResolvedValueOnce(LOST).mockResolvedValueOnce(DENIED);
 
         // When the user denies and the pause before the re-send passes
-        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
         await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS);
 
         // Then the deny goes out twice and the flow sees the answer, keeping the local decision
@@ -133,7 +133,7 @@ describe('denyTransaction', () => {
         makeRequestMock.mockResolvedValueOnce(LOST).mockResolvedValueOnce(DENIED);
 
         // When the user denies and the pause before the re-send passes
-        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
         await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS);
 
         // Then nothing is re-sent while offline
@@ -159,7 +159,7 @@ describe('denyTransaction', () => {
         makeRequestMock.mockResolvedValueOnce(LOST).mockResolvedValueOnce(DENIED);
 
         // When the user denies and almost the whole pause passes
-        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
         await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS - 1);
 
         // Then the network state is re-fetched and nothing is re-sent before the pause passes
@@ -195,7 +195,7 @@ describe('denyTransaction', () => {
             jest.mocked(getIsOffline).mockReturnValue(true);
             makeRequestMock.mockResolvedValueOnce(LOST);
 
-            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
 
             // When the re-send window passes without the network
             await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS);
@@ -223,7 +223,7 @@ describe('denyTransaction', () => {
             jest.mocked(getIsOffline).mockReturnValue(true);
             makeRequestMock.mockResolvedValueOnce(LOST).mockResolvedValueOnce(DENIED);
 
-            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
             await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS - 1);
 
             // When the device is back online
@@ -246,7 +246,7 @@ describe('denyTransaction', () => {
             jest.mocked(getIsOffline).mockReturnValue(true);
             makeRequestMock.mockResolvedValueOnce(LOST);
 
-            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
             await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS);
 
             // When the app was suspended past the re-send window, so its timer hasn't run, and the device is back online
@@ -272,7 +272,7 @@ describe('denyTransaction', () => {
             makeRequestMock.mockResolvedValueOnce(LOST).mockReturnValueOnce(HANGING);
             const startedAt = Date.now();
 
-            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
             await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS - 1);
 
             // When the device is back online at the last moment and the re-sent deny gets no answer
@@ -292,7 +292,7 @@ describe('denyTransaction', () => {
         // Given the deny hangs and the app is suspended past the re-send window just before the request timeout
         makeRequestMock.mockReturnValueOnce(HANGING);
         const settled = jest.fn();
-        denyTransaction({transactionID: TRANSACTION_ID}).then(settled);
+        denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID).then(settled);
         await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_REQUEST_TIMEOUT_MS - 1);
         jest.setSystemTime(Date.now() + CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS);
 
@@ -311,7 +311,7 @@ describe('denyTransaction', () => {
             // Given the deny gets no answer yet
             makeRequestMock.mockReturnValueOnce(HANGING);
             const settled = jest.fn();
-            denyTransaction({transactionID: TRANSACTION_ID}).then(settled);
+            denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID).then(settled);
 
             // When almost the whole request timeout passes
             await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_REQUEST_TIMEOUT_MS - 1);
@@ -326,7 +326,7 @@ describe('denyTransaction', () => {
             makeRequestMock.mockReturnValueOnce(HANGING).mockResolvedValueOnce(DENIED);
 
             // When the request timeout and the pause before the re-send pass
-            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
             await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_REQUEST_TIMEOUT_MS + RETRY_DELAY_MS);
 
             // Then the deny goes out again instead of waiting for the platform to give up on the first one
@@ -341,7 +341,7 @@ describe('denyTransaction', () => {
             makeRequestMock.mockReturnValueOnce(HANGING).mockReturnValueOnce(HANGING);
 
             // When both request timeouts and the pause between them pass
-            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+            const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
             await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_REQUEST_TIMEOUT_MS * 2 + RETRY_DELAY_MS);
 
             // Then the flow sees a lost answer, and the Review can come back while the transaction is still pending
@@ -356,7 +356,7 @@ describe('denyTransaction', () => {
             makeRequestMock.mockReturnValueOnce(HANGING);
 
             // When the request timeout passes
-            fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID});
+            fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
             await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_REQUEST_TIMEOUT_MS);
 
             // Then the Review can come back while the transaction is still pending, and the log says why
@@ -373,7 +373,7 @@ describe('denyTransaction', () => {
         makeRequestMock.mockResolvedValueOnce(LOST).mockResolvedValueOnce(LOST);
 
         // When the user denies and the pause before the re-send passes
-        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
         await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS);
 
         // Then the flow sees a lost answer, and the Review can come back while the transaction is still pending
@@ -404,7 +404,7 @@ describe('the log of a lost deny answer', () => {
         makeRequestMock.mockResolvedValueOnce(DENIED);
 
         // When the user denies
-        await denyTransaction({transactionID: TRANSACTION_ID});
+        await denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
 
         // Then nothing is logged, since no answer was lost
         expect(getLostDenyLogs()).toEqual([]);
@@ -444,7 +444,7 @@ describe('the log of a lost deny answer', () => {
         answer();
 
         // When the deny settles
-        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
         await jest.advanceTimersByTimeAsync(CONST.MULTIFACTOR_AUTHENTICATION.DENY_REQUEST_TIMEOUT_MS * 2 + CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS);
         await resultPromise;
 
@@ -458,7 +458,7 @@ describe('the log of a lost deny answer', () => {
     ])('leaves out the transaction of $description when the session changed', async ({deny, isResent}) => {
         // Given a deny that gets no answer
         makeRequestMock.mockReturnValue(HANGING);
-        const denyPromise = deny({transactionID: TRANSACTION_ID});
+        const denyPromise = deny({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
 
         // When another session becomes active before the deny is given up on
         jest.mocked(getCurrentUserAccountID).mockReturnValue(SECOND_ACCOUNT_ID);
@@ -502,7 +502,7 @@ describe('the log of a lost deny answer', () => {
         makeRequestMock.mockResolvedValueOnce(LOST);
 
         // When a deny is lost, and the logger sends its queue after the session changed
-        await fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID});
+        await fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
         jest.mocked(getCurrentUserAccountID).mockReturnValue(SECOND_ACCOUNT_ID);
         Log.info('Flush', true);
 
@@ -516,7 +516,7 @@ describe('the log of a lost deny answer', () => {
         logInfoSpy.mockImplementation(throwFromLogger);
 
         // When the user denies
-        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID});
+        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
         await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS);
 
         // Then the flow learns the transaction was denied, because the server confirmed it
@@ -529,7 +529,7 @@ describe('the log of a lost deny answer', () => {
         logInfoSpy.mockImplementation(throwFromLogger);
 
         // When the deny is sent
-        const denyPromise = fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID});
+        const denyPromise = fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
 
         // Then it still settles, because nobody waits for it and a rejection would be unhandled
         await expect(denyPromise).resolves.toBeUndefined();
@@ -542,7 +542,7 @@ describe('fireAndForgetDenyTransaction', () => {
         makeRequestMock.mockResolvedValueOnce(LOST);
 
         // When the deny is sent without waiting for it
-        fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID});
+        fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
         await waitForBatchedUpdates();
 
         // Then it goes out once, and the Review can come back while the transaction is still pending
@@ -558,7 +558,7 @@ describe('fireAndForgetDenyTransaction', () => {
         settle();
 
         // When the deny is sent without waiting for it
-        fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID});
+        fireAndForgetDenyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
         await waitForBatchedUpdates();
 
         // Then this device keeps its decision, so the Review stays hidden

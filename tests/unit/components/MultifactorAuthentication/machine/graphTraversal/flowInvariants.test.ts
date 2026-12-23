@@ -23,9 +23,10 @@ jest.mock('@components/MultifactorAuthentication/biometrics/captureRegistrationS
     default: () => Promise.resolve({hasServerCredentials: false, hasLocalCredentials: false, hasEverAcceptedSoftPrompt: false}),
 }));
 
-const {addBreadcrumb: mockAddBreadcrumb, captureMessage: mockCaptureMessage} = jest.requireMock<{addBreadcrumb: jest.Mock<void, [{message: string}]>; captureMessage: jest.Mock}>(
-    '@sentry/react-native',
-);
+const {addBreadcrumb: mockAddBreadcrumb, captureMessage: mockCaptureMessage} = jest.requireMock<{
+    addBreadcrumb: jest.Mock<void, [{message: string; data?: {event?: string}}]>;
+    captureMessage: jest.Mock;
+}>('@sentry/react-native');
 const mockLog = jest.requireMock<{default: Record<'info' | 'warn' | 'hmmm' | 'alert', jest.Mock<void, [message: string, ...parameters: unknown[]]>>}>('@libs/Log').default;
 
 const MFA_STATE = CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE;
@@ -135,16 +136,20 @@ describe('MFA flow telemetry invariants', () => {
     });
 
     it('never names a breadcrumb in a way Sentry filters out', () => {
-        // Given every path through the machine, since any step can end up in a breadcrumb's name
+        // Given every path through the machine, since any step or event can end up in a breadcrumb
         for (const path of ALL_PATHS) {
             // When the flow runs with the real recorder
             replayFlowPath(path, {inspect: createFlowRecorder()}).stop();
         }
 
-        // Then no name contains "auth", because Sentry would show [Filtered] instead of the step
-        const messages = new Set(mockAddBreadcrumb.mock.calls.map(([{message}]) => message));
-        expect(messages.size).toBeGreaterThan(0);
-        expect([...messages].filter((message) => /auth/i.test(message))).toEqual([]);
+        // Then the signing step was covered, since its actor is the one whose name Sentry would filter
+        const breadcrumbs = mockAddBreadcrumb.mock.calls.map(([breadcrumb]) => breadcrumb);
+        const events = new Set(breadcrumbs.map(({data}) => data?.event));
+        expect(events).toContain('xstate.done.actor.signChallenge');
+
+        // And neither a name nor an event contains "auth", because Sentry would show [Filtered] instead
+        const names = new Set([...breadcrumbs.map(({message}) => message), ...events]);
+        expect([...names].filter((name) => name && /auth/i.test(name))).toEqual([]);
     });
 
     it('never reports a secret the flow carries', async () => {

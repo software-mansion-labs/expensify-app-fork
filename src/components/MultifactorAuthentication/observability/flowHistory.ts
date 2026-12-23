@@ -11,7 +11,7 @@ import CONST from '@src/CONST';
 import type {FlowPosition, FlowStep, FlowTransition, RecoveryCause} from './flowTransition';
 import type {MFAFlowOutcome} from './trackMFAFlowOutcome';
 
-import {AWAITED_ACTORS, INITIAL_POSITION, isNoResponse} from './flowTransition';
+import {AWAITED_ACTORS, INITIAL_POSITION, isLostAnswerError, isNoResponse} from './flowTransition';
 
 const {MFA_STATE, REASON} = CONST.MULTIFACTOR_AUTHENTICATION;
 
@@ -166,10 +166,10 @@ function addToHistory(history: FlowHistory, transition: FlowTransition, recovery
 
 /** Whether the device was online while the answer behind this error was lost. Undefined for an error no lost answer explains. */
 function getWasOnlineThroughWait({wasOnlineThroughLostWait, wasOnlineThroughLostAction}: FlowHistory, error: MFAError | undefined): boolean | undefined {
-    if (error?.reason === REASON.LOCAL_ERRORS.UNCONFIRMED) {
-        return wasOnlineThroughLostAction;
+    if (!error || !isLostAnswerError(error)) {
+        return undefined;
     }
-    return error && isNoResponse(error) ? wasOnlineThroughLostWait : undefined;
+    return error.reason === REASON.LOCAL_ERRORS.UNCONFIRMED ? wasOnlineThroughLostAction : wasOnlineThroughLostWait;
 }
 
 /** The fields of the outcome that come from the history. */

@@ -222,6 +222,8 @@ describe('Wallet platform provisioning', () => {
 
         // Then a normalized failure replaces raw transport details.
         await expect(pending).rejects.toMatchObject({response: {reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE}});
+        // And it isn't marked as a lost answer, because the API resolves those and an exception is a bug
+        await expect(pending).rejects.not.toHaveProperty('response.failureSource');
         expect(mockRequest).toHaveBeenCalledTimes(1);
         expect(mockGoogle).not.toHaveBeenCalled();
     });
@@ -641,13 +643,12 @@ describe('Android Unified Push Provisioning', () => {
             // When Google ends the attempt because it got no credentials
             const failure: unknown = await addAndroid(card, 'Jane', 'Card', options).catch((error: unknown) => error);
 
-            // Then the failure points at the request, not at the wallet, and the exception's message stays out of it
+            // Then the failure points at the request, not at the wallet or a lost answer, and the exception's message stays out of it
             expect(failure).toBeInstanceOf(WalletProvisioningError);
             expect(failure).toHaveProperty('response', {
                 httpStatusCode: 0,
                 reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE,
                 message: undefined,
-                failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NO_RESPONSE,
             });
             expect(String(failure)).not.toContain('private-marker');
         });

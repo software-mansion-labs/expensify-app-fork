@@ -13,7 +13,7 @@ import * as Sentry from '@sentry/react-native';
 
 import type {FlowStep, RecoveryCause} from './flowTransition';
 
-import {isNoResponse} from './flowTransition';
+import {isLostAnswerError} from './flowTransition';
 
 type FailureClassification = 'routine' | 'alternative_outcome' | 'anomalous' | 'unclassified';
 
@@ -80,8 +80,7 @@ function classifyFailure({exit, error, wasOnlineThroughWait}: MFAFlowOutcome): F
     }
     // An answer lost while the device was offline is the user's connection, not a bug. Missing data doesn't count as offline, so a
     // mistake in tracking the wait shows up as an issue instead of hiding one.
-    const isAnswerLost = isNoResponse(error) || error.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNCONFIRMED;
-    if (isAnswerLost && wasOnlineThroughWait === false) {
+    if (isLostAnswerError(error) && wasOnlineThroughWait === false) {
         return 'routine';
     }
     if (CONST.MULTIFACTOR_AUTHENTICATION.ROUTINE_FAILURES.has(error.reason)) {

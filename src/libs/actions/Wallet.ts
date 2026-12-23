@@ -1,9 +1,9 @@
 import * as API from '@libs/API';
 import type {AcceptWalletTermsParams, AnswerQuestionsForWalletParams, CreateDigitalWalletParams, UpdatePersonalDetailsForWalletParams, VerifyIdentityParams} from '@libs/API/parameters';
 import {READ_COMMANDS, SIDE_EFFECT_REQUEST_COMMANDS, WRITE_COMMANDS} from '@libs/API/types';
-import {getErrorNameAndCode} from '@libs/ErrorUtils';
 import Log from '@libs/Log';
 import {isHttpResponse, isHttpSuccess, parseHttpResponse} from '@libs/MultifactorAuthentication/shared/helpers';
+import {describeException} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import type {WalletAuthentication} from '@libs/Wallet/types';
 import WalletProvisioningError from '@libs/Wallet/WalletProvisioningError';
 
@@ -323,6 +323,28 @@ function isUnanswered(jsonCode: string | number | undefined): boolean {
     return jsonCode === undefined || jsonCode === CONST.JSON_CODE.UNABLE_TO_RETRY;
 }
 
+/**
+ * The error of a CreateDigitalWallet request that threw. A lost connection never throws, so this is a bug. It has no NO_RESPONSE
+ * source, because then it would count as routine whenever the device was offline for a moment.
+ */
+function createThrownWalletRequestError(error: unknown) {
+    return new WalletProvisioningError(
+        parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CREATE_DIGITAL_WALLET, undefined),
+        `CreateDigitalWallet threw: ${describeException(error)}`,
+    );
+}
+
+/** Throws the error of a CreateDigitalWallet response that didn't succeed, and tells a lost answer from a refusal of the backend. */
+function assertWalletResponseSucceeded(response: void | {jsonCode?: string | number; message?: string}) {
+    if (!response || isUnanswered(response.jsonCode)) {
+        throw createUnansweredWalletError();
+    }
+    const parsed = parseHttpResponse(response.jsonCode, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CREATE_DIGITAL_WALLET, response.message);
+    if (!isHttpSuccess(parsed.httpStatusCode)) {
+        throw new WalletProvisioningError(parsed);
+    }
+}
+
 function issuerEncryptPayloadCallback(nonce: string, nonceSignature: string, certificates: string[], cardID: number, authentication?: WalletAuthentication): Promise<IOSEncryptPayload> {
     const params: CreateDigitalWalletParams = {
         platform: 'ios',
@@ -342,13 +364,7 @@ function issuerEncryptPayloadCallback(nonce: string, nonceSignature: string, cer
             // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
             const data = response as unknown as IOSEncryptPayload;
             if (authentication) {
-                if (isUnanswered(response?.jsonCode)) {
-                    throw createUnansweredWalletError();
-                }
-                const parsed = parseHttpResponse(response?.jsonCode, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CREATE_DIGITAL_WALLET, response?.message);
-                if (!isHttpSuccess(parsed.httpStatusCode)) {
-                    throw new WalletProvisioningError(parsed);
-                }
+                assertWalletResponseSucceeded(response);
                 if (![data?.encryptedPassData, data?.activationData, data?.ephemeralPublicKey].every((value) => typeof value === 'string' && value.length > 0)) {
                     throw new WalletProvisioningError({httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNRECOGNIZED, message: undefined});
                 }
@@ -361,7 +377,7 @@ function issuerEncryptPayloadCallback(nonce: string, nonceSignature: string, cer
         })
         .catch((error) => {
             if (authentication) {
-                throw error instanceof WalletProvisioningError ? error : createUnansweredWalletError();
+                throw error instanceof WalletProvisioningError ? error : createThrownWalletRequestError(error);
             }
             Log.warn(`issuerEncryptPayloadCallback error: ${error}`);
             // On failure the native wallet has always received an empty object; a typed value would change what it gets.
@@ -420,13 +436,7 @@ function createDigitalGoogleWallet(
             // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
             const data = response as unknown as ProvisioningCardData;
             if (authentication) {
-                if (isUnanswered(response?.jsonCode)) {
-                    throw createUnansweredWalletError();
-                }
-                const parsed = parseHttpResponse(response?.jsonCode, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CREATE_DIGITAL_WALLET, response?.message);
-                if (!isHttpSuccess(parsed.httpStatusCode)) {
-                    throw new WalletProvisioningError(parsed);
-                }
+                assertWalletResponseSucceeded(response);
                 const address = data?.userAddress;
                 const requiredFields = [
                     data?.network,
@@ -472,7 +482,7 @@ function createDigitalGoogleWallet(
         })
         .catch((error) => {
             if (authentication) {
-                throw error instanceof WalletProvisioningError ? error : createUnansweredWalletError();
+                throw error instanceof WalletProvisioningError ? error : createThrownWalletRequestError(error);
             }
             Log.warn(`createDigitalGoogleWallet error: ${error}`);
             // On failure the native wallet has always received an empty object; a typed value would change what it gets.
@@ -512,7 +522,7 @@ async function createGoogleOpaquePaymentCard({
             // eslint-disable-next-line rulesdir/no-api-side-effects-method -- the OPCs in the response go straight to Google Wallet, they are not stored in Onyx
             return await API.makeRequestWithSideEffects(SIDE_EFFECT_REQUEST_COMMANDS.CREATE_DIGITAL_WALLET, params);
         } catch (error) {
-            throw createUnansweredWalletError(`createGoogleOpaquePaymentCard threw: ${getErrorNameAndCode(error).errorName}`);
+            throw createThrownWalletRequestError(error);
         }
     };
 
@@ -535,6 +545,7 @@ async function createGoogleOpaquePaymentCard({
         !opaquePaymentCard
     ) {
         const {httpStatusCode, reason} = parseHttpResponse(response?.jsonCode, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CREATE_DIGITAL_WALLET, undefined);
+        // A success status would make the flow count the card as added, although the credentials are missing.
         const hasErrorStatus = isHttpResponse(httpStatusCode) && !isHttpSuccess(httpStatusCode);
         // The backend message is left out: it can match the text of a rejected signed challenge, which this request doesn't carry.
         throw new WalletProvisioningError(

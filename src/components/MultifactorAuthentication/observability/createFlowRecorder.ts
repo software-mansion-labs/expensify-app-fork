@@ -86,33 +86,45 @@ function createFlowRecord(event: MultifactorAuthenticationInitEvent, context: Mf
     };
 }
 
+type FlowBreadcrumb = {
+    message: string;
+
+    /** Whether only the network changed. A flaky connection can do that endlessly, so these breadcrumbs are limited. */
+    isNetworkChange: boolean;
+};
+
 /**
- * Names a breadcrumb so the trail can be read without opening each entry. Sentry replaces a breadcrumb's message containing "auth"
- * with [Filtered], so the name is built only from the flow's position, never from the event or the failure's reason.
+ * Names the breadcrumb of an event that moved the flow, opened or closed the cancel dialog, finished a step, or changed the network
+ * while the flow depends on it. Returns undefined for any other event. A finished step matters also without a move, when a confirmed
+ * cancel holds the scenario action's result.
+ *
+ * Sentry replaces a breadcrumb's message containing "auth" with [Filtered], so the name is built only from the flow's position,
+ * never from the event or the failure's reason.
  */
-function getBreadcrumbMessage({from, to, result}: FlowTransition): string {
+function getBreadcrumb({from, to, result, isNetworkDependent}: FlowTransition): FlowBreadcrumb | undefined {
     if (to.step !== from.step) {
-        return `${from.step} → ${to.step}`;
+        return {message: `${from.step} → ${to.step}`, isNetworkChange: false};
     }
     if (to.isCancelConfirmVisible !== from.isCancelConfirmVisible) {
-        return `Cancel dialog ${to.isCancelConfirmVisible ? 'opened' : 'closed'} in ${to.step}`;
+        return {message: `Cancel dialog ${to.isCancelConfirmVisible ? 'opened' : 'closed'} in ${to.step}`, isNetworkChange: false};
     }
     if (result) {
-        return `Result received in ${to.step}`;
+        return {message: `Result received in ${to.step}`, isNetworkChange: false};
     }
-    return `Network ${to.isOffline ? 'offline' : 'online'} in ${to.step}`;
+    if (to.isOffline !== from.isOffline && isNetworkDependent) {
+        return {message: `Network ${to.isOffline ? 'offline' : 'online'} in ${to.step}`, isNetworkChange: true};
+    }
+    return undefined;
 }
 
 /**
- * Leaves a breadcrumb for every event that moved the flow, opened or closed the cancel dialog, or finished a step. The last one
- * matters when a confirmed cancel holds the scenario action's result without moving. A breadcrumb that fails is reported here,
- * because the event that left it may also end the flow, and its outcome must still go out.
+ * Leaves the breadcrumb of a transition. One that fails is reported here, because the event that left it may also end the flow, and
+ * its outcome must still go out.
  */
-function addTransitionBreadcrumb({scenarioName, reportFailure}: FlowRecord, transition: FlowTransition) {
-    const {eventType, from, to, result} = transition;
+function addTransitionBreadcrumb({scenarioName, reportFailure}: FlowRecord, message: string, {eventType, from, to, result}: FlowTransition) {
     try {
         addMFABreadcrumb(
-            getBreadcrumbMessage(transition),
+            message,
             {
                 from: from.step,
                 to: to.step,
@@ -130,29 +142,30 @@ function addTransitionBreadcrumb({scenarioName, reportFailure}: FlowRecord, tran
 }
 
 function recordTransition(flow: FlowRecord, transition: FlowTransition, context: MfaContext): FlowRecord {
-    const {from, to, result, isNetworkDependent} = transition;
-    const shouldRecordTransition = to.step !== from.step || to.isCancelConfirmVisible !== from.isCancelConfirmVisible || result !== undefined;
-    // A network change alone says something only while the flow depends on the network.
-    const isNetworkBreadcrumb = !shouldRecordTransition && to.isOffline !== from.isOffline && isNetworkDependent && flow.networkBreadcrumbCount < MAX_NETWORK_BREADCRUMBS;
+    const breadcrumb = getBreadcrumb(transition);
+    const isOverLimit = !!breadcrumb?.isNetworkChange && flow.networkBreadcrumbCount >= MAX_NETWORK_BREADCRUMBS;
 
-    if (shouldRecordTransition || isNetworkBreadcrumb) {
-        addTransitionBreadcrumb(flow, transition);
+    if (breadcrumb && !isOverLimit) {
+        addTransitionBreadcrumb(flow, breadcrumb.message, transition);
     }
     return {
         ...flow,
         history: addToHistory(flow.history, transition, context.recoveryAttempts),
         context,
-        networkBreadcrumbCount: flow.networkBreadcrumbCount + (isNetworkBreadcrumb ? 1 : 0),
+        networkBreadcrumbCount: flow.networkBreadcrumbCount + (breadcrumb?.isNetworkChange && !isOverLimit ? 1 : 0),
     };
 }
 
-function hasSessionChanged({sessionEmail}: FlowRecord): boolean {
-    return getCurrentUserEmail() !== sessionEmail;
-}
-
-/** Tells how a flow whose session changed ended: signing out leaves no email behind, switching accounts brings another one. */
-function getSessionChangeExit(): MFAFlowExit {
-    return getCurrentUserEmail() === null ? FLOW_EXIT.STOPPED : FLOW_EXIT.ACCOUNT_CHANGED;
+/**
+ * Tells how the flow ended if its session changed, or returns undefined while the session is the same. Signing out leaves no email
+ * behind, switching accounts brings another one.
+ */
+function getSessionChangeExit({sessionEmail}: FlowRecord): MFAFlowExit | undefined {
+    const currentEmail = getCurrentUserEmail();
+    if (currentEmail === sessionEmail) {
+        return undefined;
+    }
+    return currentEmail === null ? FLOW_EXIT.STOPPED : FLOW_EXIT.ACCOUNT_CHANGED;
 }
 
 /** Tells how the flow ended, or returns undefined while it is still running. */
@@ -185,7 +198,7 @@ function getOutcomeError(context: MfaContext, exit: MFAFlowExit) {
  * into this one. Once another session is active the line would land in its logs, so only the interruption itself is reported.
  */
 async function reportOutcome(flow: FlowRecord, exit: MFAFlowExit, lastStep: FlowStep): Promise<void> {
-    if (exit === FLOW_EXIT.ACCOUNT_CHANGED || hasSessionChanged(flow)) {
+    if (exit === FLOW_EXIT.ACCOUNT_CHANGED || getSessionChangeExit(flow)) {
         trackMFAFlowSessionChange(exit);
         return;
     }
@@ -207,8 +220,9 @@ async function reportOutcome(flow: FlowRecord, exit: MFAFlowExit, lastStep: Flow
 
     // A failed read must not cost the outcome, so it only leaves the end state out.
     const endState = await captureRegistrationState(accountID).catch(() => undefined);
-    if (hasSessionChanged(flow)) {
-        trackMFAFlowSessionChange(getSessionChangeExit());
+    const sessionChangeExit = getSessionChangeExit(flow);
+    if (sessionChangeExit) {
+        trackMFAFlowSessionChange(sessionChangeExit);
         return;
     }
     trackMFAFlowOutcome({...outcome, endState});
@@ -233,9 +247,8 @@ function createFlowRecorder() {
 
         try {
             // The machine learns the network status only after INIT, so the start reads it from the source.
-            let isOfflineAtStart: boolean | undefined;
-            if (event.type === 'INIT' && !flow) {
-                isOfflineAtStart = getIsOffline();
+            const isOfflineAtStart = event.type === 'INIT' && !flow ? getIsOffline() : undefined;
+            if (event.type === 'INIT' && isOfflineAtStart !== undefined) {
                 flow = createFlowRecord(event, snapshot.context);
                 trackMFAFlowStart({scenario: flow.scenarioName, isOffline: isOfflineAtStart, registrationState: flow.startState});
             }
@@ -243,15 +256,13 @@ function createFlowRecorder() {
                 return;
             }
             const lastStep = flow.history.position.step;
-            let exit: MFAFlowExit | undefined;
-            if (hasSessionChanged(flow)) {
-                // The app closes the flow only some time after the session changed, and until then answers meant for the previous
-                // account still arrive. The flow is over for telemetry, so none of them is recorded.
-                exit = getSessionChangeExit();
-            } else {
+            // The app closes the flow only some time after the session changed, and until then answers meant for the previous
+            // account still arrive. The flow is over for telemetry, so none of them is recorded.
+            const sessionChangeExit = getSessionChangeExit(flow);
+            if (!sessionChangeExit) {
                 flow = recordTransition(flow, getFlowTransition(event, snapshot, flow.history.position, isOfflineAtStart), snapshot.context);
-                exit = getExit(event, snapshot);
             }
+            const exit = sessionChangeExit ?? getExit(event, snapshot);
             if (exit && !flow.isOutcomeReported) {
                 // Set before reporting, so a failed report can't turn into a second outcome.
                 flow = {...flow, isOutcomeReported: true};

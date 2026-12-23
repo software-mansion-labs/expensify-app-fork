@@ -138,21 +138,20 @@ async function handleAddCardToWallet(card: Card, cardHolderName: string, _cardDe
 
     // Google reports a failed credentials request as its own failure, so the backend one is kept here to be thrown instead.
     let backendFailure: WalletProvisioningError | undefined;
+    // After a cancel the request fails because the flow was left, so its failure isn't the reason the flow ended.
     const getBackendFailure = () => (signal?.aborted ? undefined : backendFailure);
-    let status: TokenizationStatus;
-    try {
-        status = await addCardToGoogleWallet(googleCardData, async (request) => {
-            backendFailure = undefined;
-            try {
-                return await answerCredentialsRequest(request);
-            } catch (error) {
-                backendFailure = error instanceof WalletProvisioningError ? error : undefined;
-                throw error;
-            }
-        });
-    } catch (error) {
+    const status = await addCardToGoogleWallet(googleCardData, async (request) => {
+        // Google can ask again after a failure, and only the last request says why the attempt failed.
+        backendFailure = undefined;
+        try {
+            return await answerCredentialsRequest(request);
+        } catch (error) {
+            backendFailure = error instanceof WalletProvisioningError ? error : undefined;
+            throw error;
+        }
+    }).catch((error: unknown) => {
         throw getBackendFailure() ?? error;
-    }
+    });
     const failure = status === 'error' ? getBackendFailure() : undefined;
     if (failure) {
         throw failure;

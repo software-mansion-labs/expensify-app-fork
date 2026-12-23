@@ -530,9 +530,9 @@ function logLostDenyAnswer({transactionID, ...answer}: LostDenyAnswer, accountID
  * more when the device is online. Only within `DENY_RESEND_WINDOW_MS` of the first one though, so no deny goes out long
  * after the user asked for it, when they may have decided again. When no answer arrives, the Review can come back while
  * the transaction is pending. The Review page denies outside the MFA flow, so the re-send lives here and not in the machine.
- * @param accountID The account the transaction belongs to. An MFA flow passes its own, because the session can change before it denies.
+ * @param accountID The account the transaction belongs to. The caller passes it, because the session can change before the deny goes out.
  */
-async function denyTransaction({transactionID}: DenyTransactionParams, accountID = getCurrentUserAccountID()) {
+async function denyTransaction({transactionID}: DenyTransactionParams, accountID: number | undefined) {
     const resendDeadline = Date.now() + CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS;
     const firstAttempt = await sendDenyTransaction({transactionID});
     if (firstAttempt.response.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
@@ -553,9 +553,9 @@ async function denyTransaction({transactionID}: DenyTransactionParams, accountID
  * Sends a deny without making the caller wait for its answer. We use this to clean up after something unexpected
  * happened trying to authorize or deny a challenge. When the answer is lost, the Review can come back while the
  * transaction is pending.
- * @param accountID The account the transaction belongs to. An MFA flow passes its own, because the session can change before it denies.
+ * @param accountID The account the transaction belongs to. The caller passes it, because the session can change before the deny goes out.
  */
-async function fireAndForgetDenyTransaction({transactionID}: DenyTransactionParams, accountID = getCurrentUserAccountID()) {
+async function fireAndForgetDenyTransaction({transactionID}: DenyTransactionParams, accountID: number | undefined) {
     const {response, hasTimedOut} = await sendDenyTransaction({transactionID});
     if (response.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
         return;

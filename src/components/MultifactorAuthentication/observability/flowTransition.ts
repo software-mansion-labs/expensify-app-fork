@@ -94,6 +94,11 @@ function isNoResponse({reason, source}: Pick<Partial<MFAError>, 'reason' | 'sour
     return reason === REASON.LOCAL_ERRORS.NO_RESPONSE || source === FAILURE_SOURCE.NO_RESPONSE;
 }
 
+/** Whether the flow failed because an answer was lost: the last request got none, or the app couldn't confirm the scenario action. */
+function isLostAnswerError(error: MFAError): boolean {
+    return isNoResponse(error) || error.reason === REASON.LOCAL_ERRORS.UNCONFIRMED;
+}
+
 /** Returns what the event says about a finished step, or undefined for an event that finishes none. */
 function getStepResult(event: MfaMachineEvent): StepResult | undefined {
     if ('error' in event) {
@@ -129,5 +134,5 @@ function getFlowTransition(event: MfaMachineEvent, snapshot: MfaSnapshot, from: 
     return {eventType: event.type, from, to, result: getStepResult(event), isNetworkDependent: snapshot.hasTag('waitingForNetwork') || AWAITED_ACTORS.has(to.step)};
 }
 
-export {AWAITED_ACTORS, getEventName, getFlowTransition, INITIAL_POSITION, isNoResponse};
+export {AWAITED_ACTORS, getEventName, getFlowTransition, INITIAL_POSITION, isLostAnswerError, isNoResponse};
 export type {FlowPosition, FlowStep, FlowTransition, RecoveryCause};
