@@ -138,8 +138,10 @@ async function handleAddCardToWallet(card: Card, cardHolderName: string, _cardDe
 
     // Google reports a failed credentials request as its own failure, so the backend one is kept here to be thrown instead.
     let backendFailure: WalletProvisioningError | undefined;
-    const [result] = await Promise.allSettled([
-        addCardToGoogleWallet(googleCardData, async (request) => {
+    const getBackendFailure = () => (signal?.aborted ? undefined : backendFailure);
+    let status: TokenizationStatus;
+    try {
+        status = await addCardToGoogleWallet(googleCardData, async (request) => {
             backendFailure = undefined;
             try {
                 return await answerCredentialsRequest(request);
@@ -147,16 +149,15 @@ async function handleAddCardToWallet(card: Card, cardHolderName: string, _cardDe
                 backendFailure = error instanceof WalletProvisioningError ? error : undefined;
                 throw error;
             }
-        }),
-    ]);
-    const hasFailed = result.status === 'rejected' || result.value === 'error';
-    if (hasFailed && backendFailure && !signal?.aborted) {
-        throw backendFailure;
+        });
+    } catch (error) {
+        throw getBackendFailure() ?? error;
     }
-    if (result.status === 'rejected') {
-        throw result.reason;
+    const failure = status === 'error' ? getBackendFailure() : undefined;
+    if (failure) {
+        throw failure;
     }
-    return result.value;
+    return status;
 }
 
 function isCardInWallet(card: Card): Promise<boolean> {

@@ -168,16 +168,20 @@ describe('AddToDigitalWallet scenario', () => {
         expect(getPaymentMethods).not.toHaveBeenCalled();
     });
 
-    it('keeps the generic cancel reason when the flow was aborted', async () => {
-        // Given the MFA flow was aborted while the wallet sheet reported a cancel.
-        jest.mocked(handleAddCardToWallet).mockResolvedValue('canceled');
+    it.each([
+        {description: 'reports a cancel', settle: () => jest.mocked(handleAddCardToWallet).mockResolvedValue('canceled')},
+        {description: 'reports an error', settle: () => jest.mocked(handleAddCardToWallet).mockResolvedValue('error')},
+        {description: 'rejects', settle: () => jest.mocked(handleAddCardToWallet).mockRejectedValue(new Error('native failure'))},
+    ])('keeps the generic cancel reason when the flow was aborted and the wallet $description', async ({settle}) => {
+        // Given the MFA flow was aborted while the wallet sheet was open.
+        settle();
         const controller = new AbortController();
         controller.abort();
 
         // When the scenario action normalizes the result.
         const response = await AddToDigitalWallet.action(params, {signal: controller.signal});
 
-        // Then the flow cancel reason wins over the wallet sheet one.
+        // Then the flow cancel reason wins and no failure source is named, since the user ended the flow.
         expect(response.reason).toBe(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED);
         expect(response).not.toHaveProperty('failureSource');
     });
