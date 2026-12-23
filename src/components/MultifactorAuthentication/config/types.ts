@@ -2,7 +2,7 @@ import type DotLottieAnimation from '@components/LottieAnimations/types';
 import type {AllowedAuthenticationMethods} from '@components/MultifactorAuthentication/biometrics/checkDeviceEligibility';
 import type {CancelConfirmModalProps} from '@components/MultifactorAuthentication/components/Modals/createCancelConfirmModal';
 
-import type {MFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
+import type {MFAError, MFAFailureSource} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import type {
     AllMultifactorAuthenticationBaseParameters,
     MultifactorAuthenticationActionParams,
@@ -76,6 +76,9 @@ type MultifactorAuthenticationScenarioResponse = {
 
     /** Optional response body containing scenario-specific data (e.g., {pin: number} for PIN reveal) */
     body?: Record<string, unknown>;
+
+    /** Which part of the action failed. It is only reported, the flow itself doesn't depend on it. */
+    failureSource?: MFAFailureSource;
 };
 
 /**
@@ -115,8 +118,9 @@ type MultifactorAuthenticationScenarioBase<T extends Record<string, unknown> = E
      * Called when the user confirms cancelling the MFA flow. The flow fails with the returned MFAError,
      * which picks the outcome screen. When absent, the flow fails with LOCAL_ERRORS.CANCELED. Either way
      * `callback` then runs with `isCancelConfirmed` set, so it can skip what the cancel already did.
+     * `accountID` is the account that started the flow.
      */
-    onCancel?: (payload: MultifactorAuthenticationScenarioAdditionalParams<MultifactorAuthenticationScenario> | undefined) => Promise<MFAError>;
+    onCancel?: (payload: MultifactorAuthenticationScenarioAdditionalParams<MultifactorAuthenticationScenario> | undefined, accountID: number | undefined) => Promise<MFAError>;
 
     /** Whether running the action twice is safe: again with a fresh challenge, or as a re-sent copy next to a first one that may still be running. */
     idempotent?: true;

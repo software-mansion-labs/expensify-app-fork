@@ -33,13 +33,6 @@ import createMock from '../../../../../utils/createMock';
 // secrets, navigating, denying the transaction - and its SHOW-versus-SKIP answer are proven through the
 // boundary the machine actually uses.
 
-jest.mock('@components/MultifactorAuthentication/biometrics/captureRegistrationState', () => ({
-    __esModule: true,
-    default: () => Promise.resolve({hasServerCredentials: false, hasLocalCredentials: false, hasEverAcceptedSoftPrompt: false}),
-}));
-
-jest.mock('@components/MultifactorAuthentication/observability/trackMFAFlowOutcome', () => ({__esModule: true, default: jest.fn()}));
-
 jest.mock('@libs/RevealedCardSecretsStore', () => ({setRevealedPhysicalCardPin: jest.fn(), setRevealedVirtualCardDetails: jest.fn()}));
 
 jest.mock('@libs/actions/FormActions', () => ({clearDraftValues: jest.fn()}));
@@ -61,9 +54,9 @@ const SCENARIO = CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO;
 const CALLBACK_RESPONSE = CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE;
 const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
 
-const ACCOUNT_ID = 12345;
 const CARD_ID = '4242';
 const TRANSACTION_ID = 'txn-77';
+const ACCOUNT_ID = 12;
 const REVEALED_PIN = '9182';
 const REVEALED_CARD_DETAILS = {pan: '4111111111111111', expiration: '12/29', cvv: '737'};
 
@@ -100,20 +93,10 @@ async function runScenario(scenarioName: MultifactorAuthenticationScenario, {sce
     const input: FinalizeOutcomeInput = {
         callback: getScenarioConfig(scenarioName).callback,
         payload,
-        accountID: ACCOUNT_ID,
-        scenarioName,
         scenarioResponse,
         error,
-        authenticationMethod: undefined,
-        isRegistrationComplete: false,
-        softPromptApproved: false,
-        registrationStateAtStart: undefined,
         isCancelConfirmed,
-        recoveryAttempts: 0,
-        recoveredFrom: undefined,
-        challengeRetries: 0,
-        resendReasons: [],
-        userRetries: 0,
+        accountID: ACCOUNT_ID,
     };
     const {finalizeOutcome} = createActors();
     const actorRef = createActor(finalizeOutcome, {input});
@@ -280,7 +263,7 @@ describe('MFA scenario callbacks through the finalize-outcome actor', () => {
             const output = await runScenario(SCENARIO.AUTHORIZE_TRANSACTION, {error: createLocalMFAError(REASON.LOCAL_ERRORS.HSM.CANCELED, undefined), payload});
 
             expect(output).toEqual({callbackResponse: CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN});
-            expect(fireAndForgetDenyTransaction).toHaveBeenCalledWith({transactionID: TRANSACTION_ID});
+            expect(fireAndForgetDenyTransaction).toHaveBeenCalledWith({transactionID: TRANSACTION_ID}, ACCOUNT_ID);
         });
 
         it('sends no deny when the user closes an unconfirmed approve, since it may have gone through', async () => {

@@ -62,13 +62,15 @@ export default {
                 signal: context?.signal,
                 isUnifiedPushProvisioningEnabled,
             });
-            if (status === 'success' && !context?.signal.aborted) {
+            const isAborted = context?.signal.aborted;
+            if (status === 'success' && !isAborted) {
                 return {httpStatusCode: 200, reason: undefined, message: undefined};
             }
             return {
                 httpStatusCode: undefined,
-                reason: getFailureReason(status, context?.signal.aborted),
+                reason: getFailureReason(status, isAborted),
                 message: undefined,
+                ...(status === 'error' && !isAborted ? {failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.WALLET_STATUS} : {}),
             };
         } catch (error) {
             if (error instanceof WalletProvisioningError) {
@@ -82,15 +84,16 @@ export default {
                     ...error.response,
                     reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
                     message: [error.response.reason, error.response.message].filter(Boolean).join(' - '),
+                    failureSource: error.response.failureSource ?? CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.BACKEND,
                 };
             }
-            // Native exceptions can contain card data. Only the wallet failure reason is exposed.
+            // Native exceptions can contain card data. Only the wallet failure reason and its source are exposed.
+            const isAborted = context?.signal.aborted;
             return {
                 httpStatusCode: undefined,
-                reason: context?.signal.aborted
-                    ? CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED
-                    : CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
+                reason: getFailureReason('error', isAborted),
                 message: undefined,
+                ...(isAborted ? {} : {failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NATIVE_EXCEPTION}),
             };
         }
     },

@@ -6,6 +6,7 @@ import {DeniedTransactionServerFailureScreen, DeniedTransactionSuccessScreen} fr
 import {useMultifactorAuthentication} from '@components/MultifactorAuthentication/Context';
 import ScreenWrapper from '@components/ScreenWrapper';
 
+import useCurrentUserPersonalDetails from '@hooks/useCurrentUserPersonalDetails';
 import useLocalize from '@hooks/useLocalize';
 import useNetworkWithOfflineStatus from '@hooks/useNetworkWithOfflineStatus';
 import useOnyx from '@hooks/useOnyx';
@@ -50,6 +51,7 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
     const styles = useThemeStyles();
     const {translate} = useLocalize();
     const {isOffline} = useNetworkWithOfflineStatus();
+    const {accountID} = useCurrentUserPersonalDetails();
 
     const [isDenyingTransaction, setIsDenyingTransaction] = useState(false);
     const [denyOutcomeScreen, setDenyOutcomeScreen] = useState<React.ReactElement | null>(null);
@@ -69,7 +71,7 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
             return;
         }
         addBreadcrumb('Silent deny (user canceled flow)', {transactionID}, 'warning');
-        fireAndForgetDenyTransaction({transactionID});
+        fireAndForgetDenyTransaction({transactionID}, accountID);
         Navigation.closeRHPFlow();
     };
 
@@ -93,7 +95,7 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
     const onDenyTransaction = () => {
         addBreadcrumb('Deny tapped', {transactionID});
         setIsDenyingTransaction(true);
-        denyTransaction({transactionID}).then(({reason, httpStatusCode, message}) => {
+        denyTransaction({transactionID}, accountID).then(({reason, httpStatusCode, message}) => {
             addBreadcrumb('Deny completed', {transactionID, reason, httpStatusCode, message});
             // The deny outcome is rendered inside this RHP page (not inside the MFA modal navigator),
             // so the outcome screen's default CLOSE_MODAL dispatch has no effect here. Override its

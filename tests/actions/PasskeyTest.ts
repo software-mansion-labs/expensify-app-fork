@@ -91,8 +91,8 @@ describe('actions/Passkey', () => {
             const existingCredentials: LocalPasskeyCredentialsEntry = [{id: 'cred-1', type: CONST.PASSKEY_CREDENTIAL_TYPE, transports: [CONST.PASSKEY_TRANSPORT.INTERNAL]}];
 
             // When adding a credential with a duplicate id
-            // Then it should throw an error
-            expect(() => addLocalPasskeyCredential({userId, credential, existingCredentials})).toThrow();
+            // Then it should throw an error that names neither the credential nor the user, because it can end up in the logs
+            expect(() => addLocalPasskeyCredential({userId, credential, existingCredentials})).toThrow('Passkey credential already exists for this user');
         });
     });
 

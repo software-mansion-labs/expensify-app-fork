@@ -331,18 +331,23 @@ describe('biometrics operations (web)', () => {
         });
 
         it('fails instead of reporting success when local credential validation throws', async () => {
+            // Given a passkey that was created, but whose local copy can't be saved
             mockAddLocalPasskeyCredential.mockImplementationOnce(() => {
-                throw new Error('Local credential validation failed');
+                throw new Error('private-marker');
             });
             mockCreatePasskeyCredential.mockResolvedValue(buildFakeAttestationCredential(bytesToArrayBuffer([11, 22, 33]), buildFakeAttestationResponse()));
 
+            // When the credential is created
             const result = await createCredential({accountID: ACCOUNT_ID, registrationChallenge: REGISTRATION_CHALLENGE, signal: TEST_SIGNAL});
 
+            // Then the step fails, because without the local copy the passkey can't be used later
             expect(result.success).toBe(false);
             if (result.success) {
                 throw new Error('Expected credential creation to fail');
             }
             expect(result.error.reason).toBe(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.LOCAL_CREDENTIAL_UPDATE_FAILED);
+            // And the message doesn't quote the exception, whose text can hold IDs, because it is reported with the outcome
+            expect(result.error.message).toBe('Error');
 
             await waitForBatchedUpdates();
             const storedCredentials = await getOnyxValue(getPasskeyOnyxKey(String(ACCOUNT_ID)));
@@ -465,16 +470,21 @@ describe('biometrics operations (web)', () => {
         });
 
         it('decodes a rejection from the ceremony into the mapped WebAuthn error', async () => {
+            // Given a registered passkey and a browser that rejects the ceremony, e.g. because the user dismissed it
             await Onyx.set(getPasskeyOnyxKey(String(ACCOUNT_ID)), [{id: LOCAL_PASSKEY_ID, type: CONST.PASSKEY_CREDENTIAL_TYPE}]);
-            mockAuthenticateWithPasskey.mockRejectedValue(new DOMException('The operation was not allowed', 'NotAllowedError'));
+            mockAuthenticateWithPasskey.mockRejectedValue(new DOMException('private-marker', 'NotAllowedError'));
 
+            // When the challenge is signed
             const result = await authorize({accountID: ACCOUNT_ID, challenge: AUTHENTICATION_CHALLENGE, signal: TEST_SIGNAL});
 
+            // Then the failure has the reason mapped to that exception, which picks the failure screen
             expect(result.success).toBe(false);
             if (result.success) {
                 throw new Error('Expected authorization to fail');
             }
             expect(result.error.reason).toBe(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WEBAUTHN.NOT_ALLOWED);
+            // And the browser's own text is left out, because the message is reported with the outcome
+            expect(result.error.message).toBe('NotAllowedError (code: 0)');
         });
 
         it('returns the exact signed-challenge shape and the Passkey authentication method on success', async () => {

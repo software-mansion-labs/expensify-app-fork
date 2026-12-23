@@ -89,6 +89,7 @@ describe('MultifactorAuthentication Scenarios Config', () => {
                 httpStatusCode: 200,
                 body: {},
                 isCancelConfirmed: false,
+                accountID: undefined,
             },
             undefined,
         );
@@ -149,6 +150,7 @@ describe('MultifactorAuthentication Scenarios Config', () => {
                     reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION,
                     body: {},
                     isCancelConfirmed: false,
+                    accountID: undefined,
                 },
                 validPayload,
             );
@@ -166,6 +168,7 @@ describe('MultifactorAuthentication Scenarios Config', () => {
                     httpStatusCode: 200,
                     body: {},
                     isCancelConfirmed: false,
+                    accountID: undefined,
                 },
                 undefined,
             );

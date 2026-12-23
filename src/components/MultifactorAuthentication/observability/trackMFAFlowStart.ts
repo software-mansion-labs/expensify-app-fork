@@ -15,7 +15,8 @@ function trackMFAFlowStart(context: MFAFlowStartContext): void {
         ...context.registrationState,
     };
 
-    Log.info('[MFA] Flow started', false, {mfa: extra});
+    // Sent at once, because a queued line reaches Sentry under whichever session is active by then.
+    Log.info('[MFA] Flow started', true, {mfa: extra});
 }
 
 export default trackMFAFlowStart;

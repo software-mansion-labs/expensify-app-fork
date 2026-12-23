@@ -14,6 +14,7 @@ import Onyx from 'react-native-onyx';
 import waitForBatchedUpdatesWithAct from 'tests/utils/waitForBatchedUpdatesWithAct';
 
 const TRANSACTION_ID = '123';
+const ACCOUNT_ID = 1;
 const BACK_BUTTON = 'back-button';
 const CONFIRM_BUTTON = 'confirm-deny';
 
@@ -24,6 +25,7 @@ type CancelConfirmModalProps = {isVisible: boolean; onConfirm: () => void};
 let lastCancelConfirmModalProps: CancelConfirmModalProps | undefined;
 
 jest.mock('@hooks/useNetworkWithOfflineStatus', () => jest.fn());
+jest.mock('@hooks/useCurrentUserPersonalDetails', () => () => ({accountID: 1}));
 jest.mock('@hooks/useBeforeRemove', () => jest.fn());
 jest.mock('@libs/Navigation/Navigation', () => ({closeRHPFlow: jest.fn()}));
 jest.mock('@libs/actions/MultifactorAuthentication', () => ({denyTransaction: jest.fn(), fireAndForgetDenyTransaction: jest.fn()}));
@@ -97,8 +99,8 @@ describe('MultifactorAuthenticationScenarioAuthorizeTransactionPage', () => {
         // When the user confirms
         fireEvent.press(screen.getByTestId(CONFIRM_BUTTON));
 
-        // Then the deny is sent and the review closes
-        expect(fireAndForgetDenyTransaction).toHaveBeenCalledWith({transactionID: TRANSACTION_ID});
+        // Then the deny is sent for the account that reviewed the transaction, and the review closes
+        expect(fireAndForgetDenyTransaction).toHaveBeenCalledWith({transactionID: TRANSACTION_ID}, ACCOUNT_ID);
         expect(Navigation.closeRHPFlow).toHaveBeenCalledTimes(1);
     });
 

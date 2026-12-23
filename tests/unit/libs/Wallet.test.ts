@@ -5,6 +5,7 @@ import type * as WalletModule from '@libs/Wallet';
 import {handleAddCardToWallet as addAndroid} from '@libs/Wallet/index.android';
 import {handleAddCardToWallet as addIOS} from '@libs/Wallet/index.ios';
 import type {WalletAuthentication} from '@libs/Wallet/types';
+import WalletProvisioningError from '@libs/Wallet/WalletProvisioningError';
 
 import CONST from '@src/CONST';
 import type {Card, ProvisioningCardData} from '@src/types/onyx';
@@ -221,8 +222,26 @@ describe('Wallet platform provisioning', () => {
 
         // Then a normalized failure replaces raw transport details.
         await expect(pending).rejects.toMatchObject({response: {reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE}});
+        // And it isn't marked as a lost answer, because the API resolves those and an exception is a bug
+        await expect(pending).rejects.not.toHaveProperty('response.failureSource');
         expect(mockRequest).toHaveBeenCalledTimes(1);
         expect(mockGoogle).not.toHaveBeenCalled();
+    });
+
+    it.each(
+        (['ios', 'android'] as const).flatMap((platform) => [
+            {platform, description: 'an empty response', response: undefined},
+            {platform, description: 'UNABLE_TO_RETRY', response: createMock<APIResponse>({jsonCode: CONST.JSON_CODE.UNABLE_TO_RETRY})},
+        ]),
+    )('marks a $platform request resolved with $description as unanswered', async ({platform, response}) => {
+        // Given a request that failed on the way, which the API resolves instead of rejecting
+        mockRequest.mockResolvedValue(response);
+
+        // When the signed platform helper requests card data
+        const pending = (platform === 'ios' ? addIOS : addAndroid)(card, 'Jane', 'Card', {authentication});
+
+        // Then the failure says so, because its reason alone can't tell a lost connection from a refusal of the backend
+        await expect(pending).rejects.toMatchObject({response: {httpStatusCode: 0, failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NO_RESPONSE}});
     });
 
     it('rejects a second iOS issuer callback instead of replaying a signed challenge', async () => {
@@ -466,7 +485,7 @@ describe('Android Unified Push Provisioning', () => {
         const pending = handler(credentialsRequest);
 
         // Then Google gets a rejection rather than an empty answer.
-        await expect(pending).rejects.toThrow('transport failed');
+        await expect(pending).rejects.toBeInstanceOf(WalletProvisioningError);
     });
 
     it('does not call the backend for Google credentials after the attempt is aborted', async () => {
@@ -581,6 +600,170 @@ describe('Android Unified Push Provisioning', () => {
             expect(mockRequest).toHaveBeenCalledTimes(3);
             expect(mockRequest.mock.calls.at(2)?.[1]).toHaveProperty('walletProvisioningToken', walletProvisioningToken);
             expect(result).toEqual(credentials);
+        });
+    });
+
+    describe('when the backend fails the credentials request', () => {
+        const payloadWithToken = {...androidPayload, walletProvisioningToken: 'a'.repeat(64)};
+        // The text of a rejected signed challenge, which this request doesn't carry.
+        const backendFailure = {jsonCode: 401, message: '401 Unauthorized'};
+        const options = {authentication, isUnifiedPushProvisioningEnabled: true};
+
+        /** Makes Google ask for credentials, and then end the way the test needs once that request settled. */
+        function mockGoogleAskingForCredentials(end: () => ReturnType<typeof addCardToGoogleWallet>) {
+            mockGoogle.mockImplementationOnce(async (_cardData, handler) => {
+                await handler(credentialsRequest).catch(() => undefined);
+                return end();
+            });
+        }
+
+        it.each([
+            {ending: 'returns an error', end: () => Promise.resolve('error' as const)},
+            {ending: 'throws', end: () => Promise.reject(new Error('native failure'))},
+        ])('reports the backend failure when Google $ending', async ({end}) => {
+            // Given a verified UK/EU attempt whose second backend call fails
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>(backendFailure));
+            mockGoogleAskingForCredentials(end);
+
+            // When Google ends the attempt because it got no credentials
+            const failure: unknown = await addAndroid(card, 'Jane', 'Card', options).catch((error: unknown) => error);
+
+            // Then the backend failure isn't mistaken for a wallet one, and its message can't trigger the rejected challenge screen
+            expect(failure).toBeInstanceOf(WalletProvisioningError);
+            expect(failure).toHaveProperty('response', {httpStatusCode: 401, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.CLIENT_ERRORS.UNRECOGNIZED, message: undefined});
+        });
+
+        it('reports a backend failure when the credentials request throws', async () => {
+            // Given a verified UK/EU attempt whose second request throws an exception with private data in its message
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            mockRequest.mockRejectedValueOnce(new TypeError('private-marker'));
+            mockGoogleAskingForCredentials(() => Promise.resolve('error'));
+
+            // When Google ends the attempt because it got no credentials
+            const failure: unknown = await addAndroid(card, 'Jane', 'Card', options).catch((error: unknown) => error);
+
+            // Then the failure points at the request, not at the wallet or a lost answer, and the exception's message stays out of it
+            expect(failure).toBeInstanceOf(WalletProvisioningError);
+            expect(failure).toHaveProperty('response', {
+                httpStatusCode: 0,
+                reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE,
+                message: undefined,
+            });
+            expect(String(failure)).not.toContain('private-marker');
+        });
+
+        it('says the answer was lost when the credentials request and its retry got none', async () => {
+            // Given a verified UK/EU attempt whose second request fails on the way twice
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            mockRequest.mockResolvedValue(createMock<APIResponse>({jsonCode: CONST.JSON_CODE.UNABLE_TO_RETRY}));
+            mockGoogleAskingForCredentials(() => Promise.resolve('error'));
+
+            // When Google ends the attempt because it got no credentials
+            const failure: unknown = await addAndroid(card, 'Jane', 'Card', options).catch((error: unknown) => error);
+
+            // Then the failure isn't reported as a refusal of the backend, which never answered
+            expect(mockRequest).toHaveBeenCalledTimes(3);
+            expect(failure).toHaveProperty('response.failureSource', CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NO_RESPONSE);
+        });
+
+        it('reports a backend failure when the credentials response misses a required field', async () => {
+            // Given a verified UK/EU attempt whose second response succeeds without the Google OPC
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            const incompleteResponse = {jsonCode: 200, opaquePaymentCard: 'opaque'};
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>(incompleteResponse));
+            mockGoogleAskingForCredentials(() => Promise.resolve('error'));
+
+            // When Google ends the attempt because it got no credentials
+            const failure: unknown = await addAndroid(card, 'Jane', 'Card', options).catch((error: unknown) => error);
+
+            // Then the failure points at the backend and drops the success status, which would make the flow count the card as added
+            expect(failure).toBeInstanceOf(WalletProvisioningError);
+            expect(failure).toHaveProperty('response', {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNRECOGNIZED, message: undefined});
+        });
+
+        it('forgets a backend failure once a later credentials request succeeds', async () => {
+            // Given a verified UK/EU attempt where Google asks for credentials twice and only the first request fails
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>(backendFailure));
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...credentials}));
+            mockGoogle.mockImplementationOnce(async (_cardData, handler) => {
+                await handler(credentialsRequest).catch(() => undefined);
+                await handler(credentialsRequest);
+                return 'error';
+            });
+
+            // When Google still ends with an error
+            const result = await addAndroid(card, 'Jane', 'Card', options);
+
+            // Then the wallet is the one that failed, because the backend did give it the credentials
+            expect(result).toBe('error');
+        });
+
+        it.each([
+            {status: 'success' as const, failRequest: () => mockRequest.mockResolvedValueOnce(createMock<APIResponse>(backendFailure)), failure: 'was refused'},
+            {status: 'canceled' as const, failRequest: () => mockRequest.mockResolvedValueOnce(createMock<APIResponse>(backendFailure)), failure: 'was refused'},
+            {status: 'success' as const, failRequest: () => mockRequest.mockRejectedValueOnce(new Error('transport failed')), failure: 'threw'},
+            {status: 'canceled' as const, failRequest: () => mockRequest.mockRejectedValueOnce(new Error('transport failed')), failure: 'threw'},
+        ])('keeps the $status Google ended with when the request $failure', async ({status, failRequest}) => {
+            // Given a failed credentials request that Google recovered from or the user backed out of
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            failRequest();
+            mockGoogleAskingForCredentials(() => Promise.resolve(status));
+
+            // When Google ends the attempt
+            const result = await addAndroid(card, 'Jane', 'Card', options);
+
+            // Then its own answer wins, since the attempt didn't fail
+            expect(result).toBe(status);
+        });
+
+        it('keeps the wallet error when the attempt was aborted', async () => {
+            // Given a flow that was closed after the backend failure
+            const controller = new AbortController();
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>(backendFailure));
+            mockGoogleAskingForCredentials(() => {
+                controller.abort();
+                return Promise.resolve('error');
+            });
+
+            // When Google ends the attempt
+            const result = await addAndroid(card, 'Jane', 'Card', {...options, signal: controller.signal});
+
+            // Then no failure is thrown, so the flow still ends as canceled
+            expect(result).toBe('error');
+        });
+
+        it('keeps the exception of the wallet when the attempt was aborted', async () => {
+            // Given a flow that was closed after the backend failure
+            const controller = new AbortController();
+            const walletError = new Error('native failure');
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>(backendFailure));
+            mockGoogleAskingForCredentials(() => {
+                controller.abort();
+                return Promise.reject(walletError);
+            });
+
+            // When Google rejects the attempt
+            const pending = addAndroid(card, 'Jane', 'Card', {...options, signal: controller.signal});
+
+            // Then the backend failure doesn't replace it, so the flow still ends as canceled
+            await expect(pending).rejects.toBe(walletError);
+        });
+
+        it('keeps the wallet error outside the MFA flow', async () => {
+            // Given a US card, which is added without MFA
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...androidPayload}));
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>(backendFailure));
+            mockGoogleAskingForCredentials(() => Promise.resolve('error'));
+
+            // When Google ends the attempt
+            const result = await addAndroid(usCard, 'Jane', 'Card', {isUnifiedPushProvisioningEnabled: true});
+
+            // Then the caller gets the wallet's status, because outside MFA nothing handles a thrown backend failure
+            expect(result).toBe('error');
         });
     });
 

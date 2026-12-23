@@ -190,7 +190,7 @@ describe('NativeBiometricsHSM helpers', () => {
             // When decoding the library error
             // Then it should resolve to HSM.CANCELED based on the exact error code
             const error = Object.assign(new Error('User canceled authentication'), {code: NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.USER_CANCEL});
-            expect(decodeLibraryError(error)).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.CANCELED, message: 'User canceled authentication'});
+            expect(decodeLibraryError(error)).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.CANCELED, message: `Error (code: ${NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.USER_CANCEL})`});
         });
 
         it('should return CANCELED for Error with USER_CANCELED code', () => {
@@ -198,7 +198,7 @@ describe('NativeBiometricsHSM helpers', () => {
             // When decoding the library error
             // Then it should resolve to HSM.CANCELED based on the exact error code
             const error = Object.assign(new Error('User canceled the operation'), {code: NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.USER_CANCELED});
-            expect(decodeLibraryError(error)).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.CANCELED, message: 'User canceled the operation'});
+            expect(decodeLibraryError(error)).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.CANCELED, message: `Error (code: ${NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.USER_CANCELED})`});
         });
 
         it('should return KEY_CREATION_FAILED for Error with CREATE_KEYS_ERROR code', () => {
@@ -206,15 +206,21 @@ describe('NativeBiometricsHSM helpers', () => {
             // When decoding the library error
             // Then it should resolve to HSM.KEY_CREATION_FAILED
             const error = Object.assign(new Error('Failed to create keys'), {code: NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.CREATE_KEYS_ERROR});
-            expect(decodeLibraryError(error)).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.KEY_CREATION_FAILED, message: 'Failed to create keys'});
+            expect(decodeLibraryError(error)).toEqual({
+                reason: VALUES.REASON.LOCAL_ERRORS.HSM.KEY_CREATION_FAILED,
+                message: `Error (code: ${NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.CREATE_KEYS_ERROR})`,
+            });
         });
 
         it('should return KEY_CREATION_FAILED for Error with KEY_ALREADY_EXISTS code', () => {
             // Given an Error object with a code property matching the key already exists error code
             // When decoding the library error
-            // Then it should resolve to HSM.KEY_CREATION_FAILED since the key creation operation failed
-            const error = Object.assign(new Error('Key already exists'), {code: NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.KEY_ALREADY_EXISTS});
-            expect(decodeLibraryError(error)).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.KEY_CREATION_FAILED, message: 'Key already exists'});
+            // Then it should resolve to HSM.KEY_CREATION_FAILED without the native text, because the alias holds the account ID and the message is reported to Sentry
+            const error = Object.assign(new Error("Key with alias '12345_HSM_KEY' already exists"), {code: NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.KEY_ALREADY_EXISTS});
+            expect(decodeLibraryError(error)).toEqual({
+                reason: VALUES.REASON.LOCAL_ERRORS.HSM.KEY_CREATION_FAILED,
+                message: `Error (code: ${NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.KEY_ALREADY_EXISTS})`,
+            });
         });
 
         it('should return KEY_NOT_FOUND for Error with KEY_NOT_FOUND code', () => {
@@ -222,7 +228,10 @@ describe('NativeBiometricsHSM helpers', () => {
             // When decoding the library error
             // Then it should resolve to HSM.KEY_NOT_FOUND
             const error = Object.assign(new Error('Cryptographic key not found'), {code: NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.KEY_NOT_FOUND});
-            expect(decodeLibraryError(error)).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.KEY_NOT_FOUND, message: 'Cryptographic key not found'});
+            expect(decodeLibraryError(error)).toEqual({
+                reason: VALUES.REASON.LOCAL_ERRORS.HSM.KEY_NOT_FOUND,
+                message: `Error (code: ${NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.KEY_NOT_FOUND})`,
+            });
         });
 
         it('should return KEY_ACCESS_FAILED for Error with KEY_ACCESS_FAILED code', () => {
@@ -230,14 +239,17 @@ describe('NativeBiometricsHSM helpers', () => {
             // When decoding the library error
             // Then it should resolve to HSM.KEY_ACCESS_FAILED to trigger re-registration
             const error = Object.assign(new Error('Failed to access cryptographic key'), {code: NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.KEY_ACCESS_FAILED});
-            expect(decodeLibraryError(error)).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.KEY_ACCESS_FAILED, message: 'Failed to access cryptographic key'});
+            expect(decodeLibraryError(error)).toEqual({
+                reason: VALUES.REASON.LOCAL_ERRORS.HSM.KEY_ACCESS_FAILED,
+                message: `Error (code: ${NATIVE_BIOMETRICS_HSM_VALUES.ERROR_CODE.KEY_ACCESS_FAILED})`,
+            });
         });
 
         it('should return UNRECOGNIZED for Error without code property', () => {
             // Given an Error object without a code property (generic JS error, not from the library)
             // When decoding the library error
-            // Then UNRECOGNIZED should be returned with the error message preserved
-            expect(decodeLibraryError(new Error('Network error'))).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.UNRECOGNIZED, message: 'Network error'});
+            // Then UNRECOGNIZED should be returned with only the error's name
+            expect(decodeLibraryError(new Error('Network error'))).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.UNRECOGNIZED, message: 'Error'});
         });
 
         it('should return UNRECOGNIZED for Error with unrecognized code', () => {
@@ -245,14 +257,14 @@ describe('NativeBiometricsHSM helpers', () => {
             // When decoding the library error
             // Then UNRECOGNIZED should be returned so the error is still surfaced for debugging
             const error = Object.assign(new Error('Some error'), {code: 'UNKNOWN_CODE'});
-            expect(decodeLibraryError(error)).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.UNRECOGNIZED, message: 'Some error'});
+            expect(decodeLibraryError(error)).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.UNRECOGNIZED, message: 'Error (code: UNKNOWN_CODE)'});
         });
 
         it('should return UNRECOGNIZED for non-Error values', () => {
             // Given a plain string error (not an Error object, so no code property)
             // When decoding the library error
-            // Then UNRECOGNIZED should be returned with the string value as the message
-            expect(decodeLibraryError('some string error')).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.UNRECOGNIZED, message: 'some string error'});
+            // Then UNRECOGNIZED should be returned with only the value's type
+            expect(decodeLibraryError('some string error')).toEqual({reason: VALUES.REASON.LOCAL_ERRORS.HSM.UNRECOGNIZED, message: 'string'});
         });
     });
 

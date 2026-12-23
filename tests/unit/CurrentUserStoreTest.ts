@@ -1,4 +1,4 @@
-import {hasAuthToken} from '@libs/CurrentUserStore';
+import {getCurrentUserAccountID, hasAuthToken} from '@libs/CurrentUserStore';
 
 import ONYXKEYS from '@src/ONYXKEYS';
 
@@ -27,4 +27,28 @@ describe('hasAuthToken', () => {
             .then(() => {
                 expect(hasAuthToken()).toBe(false);
             }));
+});
+
+describe('getCurrentUserAccountID', () => {
+    beforeAll(() => {
+        Onyx.init({keys: ONYXKEYS});
+    });
+
+    it('follows the account of the session', async () => {
+        // Given a signed-in account
+        await Onyx.merge(ONYXKEYS.SESSION, {accountID: 1});
+        expect(getCurrentUserAccountID()).toBe(1);
+
+        // When another account signs in
+        await Onyx.merge(ONYXKEYS.SESSION, {accountID: 2});
+
+        // Then its ID is returned, because callers compare it with the account they started under
+        expect(getCurrentUserAccountID()).toBe(2);
+
+        // When the session is cleared
+        await Onyx.clear();
+
+        // Then no account is left, so nothing can match the previous one
+        expect(getCurrentUserAccountID()).toBeUndefined();
+    });
 });

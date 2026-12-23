@@ -2,9 +2,8 @@ import captureRegistrationState from '@components/MultifactorAuthentication/biom
 import checkDeviceEligibility from '@components/MultifactorAuthentication/biometrics/checkDeviceEligibility';
 import {authorize, createCredential, deleteLocalCredentials} from '@components/MultifactorAuthentication/biometrics/operations';
 import addMFABreadcrumb from '@components/MultifactorAuthentication/observability/breadcrumbs';
-import trackMFAFlowOutcome from '@components/MultifactorAuthentication/observability/trackMFAFlowOutcome';
 
-import {getErrorMessage} from '@libs/ErrorUtils';
+import {getErrorNameAndCode} from '@libs/ErrorUtils';
 import {isHttpSuccess} from '@libs/MultifactorAuthentication/shared/helpers';
 import type {MFAResult} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import {createCanceledMFAResult, createLocalMFAError, createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
@@ -48,7 +47,7 @@ const validateDevice = fromPromise<MFAResult, ValidateDeviceInput>(({input}) => 
 /**
  * Loads the account-scoped signals the machine needs to choose registration or authorization.
  * Keeping this read inside the actor makes INIT independent of Onyx and lets cancellation tear down
- * the temporary connection. It is the same snapshot the provider and the finalize-outcome actor take
+ * the temporary connection. It is the same snapshot the provider and the flow recorder take
  * at their flow boundaries, read through the one shared helper so the three cannot drift.
  */
 const loadRegistrationState = fromPromise<LoadRegistrationStateOutput, LoadRegistrationStateInput>(({input, signal}) => captureRegistrationState(input.accountID, signal));
@@ -68,23 +67,15 @@ const requestRegistrationChallengeActor = fromPromise<RequestRegistrationChallen
 /**
  * Runs the platform credential ceremony. It is kept apart from backend registration so the machine can
  * stop and restart it while the cancel confirmation is up without touching a registration request
- * already sent. The breadcrumb label predates the split and is kept for telemetry continuity.
+ * already sent.
  */
-const createCredentialActor = fromPromise<CreateCredentialOutput, CreateCredentialInput>(async ({input, signal}) => {
-    const creationResult = await createCredential({...input, signal});
-    addMFABreadcrumb('Biometric registration completed', creationResult.success ? {success: true} : creationResult.error, creationResult.success ? 'info' : 'error');
-    return creationResult;
-});
+const createCredentialActor = fromPromise<CreateCredentialOutput, CreateCredentialInput>(({input, signal}) => createCredential({...input, signal}));
 
 /**
  * Registers the key the ceremony created with the backend. A failure is returned as-is, with no
  * rollback of the credential the platform already created.
  */
-const registerCredentialActor = fromPromise<RegisterCredentialOutput, RegisterCredentialInput>(async ({input}) => {
-    const registrationResult = await processRegistration({keyInfo: input.keyInfo});
-    addMFABreadcrumb('Backend registration completed', registrationResult.success ? {success: true} : registrationResult.error, registrationResult.success ? 'info' : 'error');
-    return registrationResult;
-});
+const registerCredentialActor = fromPromise<RegisterCredentialOutput, RegisterCredentialInput>(({input}) => processRegistration({keyInfo: input.keyInfo}));
 
 /**
  * Requests the authorization challenge and runs the platform ceremony that signs it. While the flow is
@@ -95,11 +86,10 @@ const registerCredentialActor = fromPromise<RegisterCredentialOutput, RegisterCr
 const authorizeActor = fromPromise<AuthorizeOutput, AuthorizeInput>(async ({input, signal}) => {
     const {httpStatusCode, challenge, reason, message} = await requestAuthorizationChallenge();
     if (!isHttpSuccess(httpStatusCode) || !challenge) {
-        const challengeError = createMFAErrorFromApiResponse(httpStatusCode, reason, message);
-        addMFABreadcrumb('Authorization challenge failed', challengeError, 'error');
-        return {success: false, error: challengeError};
+        return {success: false, error: createMFAErrorFromApiResponse(httpStatusCode, reason, message)};
     }
-    addMFABreadcrumb('Authorization challenge received');
+    // The challenge and the ceremony share this actor, so the flow recorder can't tell which of them a failure came from.
+    addMFABreadcrumb('Signing challenge received');
 
     // The flow may have been cancelled, or the cancel confirmation opened, while the challenge request was
     // in flight. Skip opening the platform dialog rather than prompting for a ceremony nobody is waiting on.
@@ -108,13 +98,7 @@ const authorizeActor = fromPromise<AuthorizeOutput, AuthorizeInput>(async ({inpu
     }
 
     const authResult = await authorize({accountID: input.accountID, challenge, signal});
-    addMFABreadcrumb(
-        'Biometric authorization completed',
-        authResult.success ? {success: true, authMethod: authResult.authenticationMethod.code} : authResult.error,
-        authResult.success ? 'info' : 'error',
-    );
     if (!authResult.success && !signal.aborted && CONST.MULTIFACTOR_AUTHENTICATION.CREDENTIAL_FAILURES_REQUIRING_LOCAL_DELETION.has(authResult.error.reason)) {
-        addMFABreadcrumb('Authorization key reset', authResult.error, 'warning');
         await deleteLocalCredentials(input.accountID, signal);
     }
     return authResult;
@@ -137,7 +121,6 @@ const executeScenarioActionActor = fromPromise<ExecuteScenarioActionOutput, Exec
         },
         {signal: abortController.signal},
     );
-    addMFABreadcrumb('Scenario action completed', scenarioResult.success ? {success: true} : scenarioResult.error, scenarioResult.success ? 'info' : 'error');
     if (!scenarioResult.success) {
         return scenarioResult;
     }
@@ -147,11 +130,9 @@ const executeScenarioActionActor = fromPromise<ExecuteScenarioActionOutput, Exec
 });
 
 /**
- * Runs the scenario's callback, then fires the end-of-flow telemetry without awaiting it, so the
- * outcome screen never waits on the end-state read. The callback is arbitrary scenario code (it fires
- * backend side effects, e.g. `AuthorizeTransaction`'s fire-and-forget deny), so a throw there falls
- * back to showing the outcome screen rather than stranding the modal. The telemetry swallows its own
- * failures because by then the callback has already stored secrets or navigated.
+ * Runs the scenario's callback. The callback is arbitrary scenario code (it fires backend side effects, e.g.
+ * `AuthorizeTransaction`'s fire-and-forget deny), so a throw there falls back to showing the outcome screen
+ * rather than stranding the modal.
  *
  * The input below is also what the dev-only XState inspector serializes, and that masking is by key
  * name: `maskSensitive.ts` redacts the whole subtree under any key in its `SENSITIVE_KEYS` set, which
@@ -167,50 +148,16 @@ const finalizeOutcomeActor = fromPromise<FinalizeOutcomeOutput, FinalizeOutcomeI
         reason: input.scenarioResponse?.reason ?? input.error?.reason,
         body: input.scenarioResponse?.body,
         isCancelConfirmed: input.isCancelConfirmed,
+        accountID: input.accountID,
     };
 
     let callbackResponse: MultifactorAuthenticationCallbackResponse;
     try {
         callbackResponse = await input.callback(isSuccessful, callbackInput, input.payload);
     } catch (error) {
-        addMFABreadcrumb('Scenario callback threw', {message: getErrorMessage(error)}, 'error');
+        addMFABreadcrumb('Scenario callback threw', getErrorNameAndCode(error), 'error');
         callbackResponse = CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN;
     }
-
-    addMFABreadcrumb('Flow completed', {
-        isSuccessful,
-        callbackResponse,
-        httpStatusCode: input.scenarioResponse?.httpStatusCode ?? input.error?.httpStatusCode,
-        reason: input.scenarioResponse?.reason ?? input.error?.reason,
-        message: input.scenarioResponse?.message ?? input.error?.message,
-    });
-
-    // Deliberately not passed the actor's `signal`: closing the modal while this actor runs stops
-    // it, and an aborted read would drop the outcome telemetry for exactly the flows where the user
-    // bailed at the very end.
-    captureRegistrationState(input.accountID)
-        .then((endState) =>
-            trackMFAFlowOutcome({
-                isSuccessful,
-                scenario: input.scenarioName,
-                scenarioResponse: input.scenarioResponse,
-                error: input.error,
-                authenticationMethod: input.authenticationMethod?.name,
-                isRegistrationComplete: input.isRegistrationComplete,
-                isAuthorizationComplete: input.scenarioResponse !== undefined,
-                softPromptApproved: input.softPromptApproved,
-                recoveryAttempts: input.recoveryAttempts,
-                recoveredFrom: input.recoveredFrom,
-                challengeRetries: input.challengeRetries,
-                resendReasons: input.resendReasons,
-                userRetries: input.userRetries,
-                startState: input.registrationStateAtStart ?? endState,
-                endState,
-            }),
-        )
-        .catch((error: unknown) => {
-            addMFABreadcrumb('Flow outcome telemetry failed', {message: getErrorMessage(error)}, 'error');
-        });
 
     return {callbackResponse};
 });
@@ -222,11 +169,8 @@ const finalizeOutcomeActor = fromPromise<FinalizeOutcomeOutput, FinalizeOutcomeI
  */
 const cancelScenarioActor = fromPromise<CancelScenarioOutput, CancelScenarioInput>(async ({input}) => {
     if (input.onCancel) {
-        const error = await input.onCancel(input.payload);
-        addMFABreadcrumb('Flow cancelled with onCancel', error, 'warning');
-        return error;
+        return input.onCancel(input.payload, input.accountID);
     }
-    addMFABreadcrumb('Flow cancelled', {reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED}, 'warning');
     return createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED, 'User cancelled the MFA flow');
 });
 

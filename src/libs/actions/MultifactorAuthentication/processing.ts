@@ -42,7 +42,7 @@ type RunScenarioAction = (authentication: ScenarioActionAuthenticationParams, co
 
 /** Normalizes a scenario API response into the result shape consumed by the machine. */
 async function processScenarioAction(runAction: () => Promise<MultifactorAuthenticationScenarioResponse>): Promise<MFAResult<MultifactorAuthenticationScenarioResponse>> {
-    const {httpStatusCode, reason, message, body} = await runAction();
+    const {httpStatusCode, reason, message, body, failureSource} = await runAction();
 
     if (isHttpSuccess(httpStatusCode)) {
         return {
@@ -54,7 +54,7 @@ async function processScenarioAction(runAction: () => Promise<MultifactorAuthent
         };
     }
 
-    return {success: false, error: createMFAErrorFromApiResponse(httpStatusCode, reason, message)};
+    return {success: false, error: {...createMFAErrorFromApiResponse(httpStatusCode, reason, message), source: failureSource}};
 }
 
 /**

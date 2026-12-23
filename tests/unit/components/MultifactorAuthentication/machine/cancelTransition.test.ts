@@ -21,7 +21,6 @@ import type {
     RequestRegistrationChallengeOutput,
     ValidateDeviceInput,
 } from '@components/MultifactorAuthentication/machine/types';
-import addMFABreadcrumb from '@components/MultifactorAuthentication/observability/breadcrumbs';
 
 import type {MFAResult} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import {createLocalMFAError, createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
@@ -43,8 +42,6 @@ import createInitEvent, {
 import {createActorDoneEvent} from 'tests/utils/mfa/flowPaths';
 import waitForBatchedUpdates from 'tests/utils/waitForBatchedUpdates';
 import {createActor, fromPromise, matchesState, SimulatedClock, waitFor} from 'xstate';
-
-jest.mock('@components/MultifactorAuthentication/observability/breadcrumbs', () => ({__esModule: true, default: jest.fn()}));
 
 const MFA_STATE = CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE;
 
@@ -326,7 +323,7 @@ describe('MFA cancel', () => {
 
             // Then the cancel actor gets the scenario's cancel inputs
             // BIOMETRICS_TEST defines no `onCancel`, so the actor falls back to the default cancel error.
-            expect(receivedInput).toEqual({onCancel: undefined, payload: undefined});
+            expect(receivedInput).toEqual({onCancel: undefined, payload: undefined, accountID: actor.getSnapshot().context.accountID});
 
             actor.stop();
         });
@@ -342,7 +339,7 @@ describe('MFA cancel', () => {
                     receivedInput = input;
                     return new Promise(() => {});
                 }),
-                {scenarioName, scenario, payload},
+                {scenario, payload},
             );
 
             // When the user confirms the cancel before the scenario action was sent
@@ -418,7 +415,7 @@ describe('MFA cancel', () => {
             // Then the flow still reaches an outcome with an unhandled-exception error, so the user isn't stuck in cancelling
             const result = actor.getSnapshot();
             expect(matchesState(openAt(FINALIZING_OUTCOME), result.value)).toBe(true);
-            expect(result.context.error).toEqual(createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'Cancel threw: Deny exploded'));
+            expect(result.context.error).toEqual(createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'Cancel threw: Error'));
 
             actor.stop();
         });
@@ -931,7 +928,7 @@ describe('MFA cancel', () => {
                     }),
                 },
             });
-            const scenarioOverrides = withOnCancel ? {scenarioName: AUTHORIZE_TRANSACTION, scenario: getScenarioConfig(AUTHORIZE_TRANSACTION), payload: {transactionID: 'txn-race'}} : {};
+            const scenarioOverrides = withOnCancel ? {scenario: getScenarioConfig(AUTHORIZE_TRANSACTION), payload: {transactionID: 'txn-race'}} : {};
             const context = createFlowContext({...scenarioOverrides, ...contextOverrides});
             const clock = new SimulatedClock();
             const actor = createActor(machine, {snapshot: machine.resolveState({value: openAt({[MFA_STATE.PROMPT]: MFA_STATE.AWAITING_SOFT_PROMPT}), context}), clock});
@@ -1109,7 +1106,7 @@ describe('MFA cancel', () => {
 
                 // Then the approve's exception is shown, because a failed approve comes before a failed deny
                 expect(matchesState(openAt(FINALIZING_OUTCOME), actor.getSnapshot().value)).toBe(true);
-                expect(actor.getSnapshot().context.error).toEqual(createLocalMFAError(REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'Scenario action threw: Approve exploded'));
+                expect(actor.getSnapshot().context.error).toEqual(createLocalMFAError(REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'Scenario action threw: Error'));
 
                 actor.stop();
             });
@@ -1252,7 +1249,7 @@ describe('MFA cancel', () => {
                 const result = actor.getSnapshot();
                 expect(matchesState(openAt(CANCELLING_IN_FLIGHT), result.value)).toBe(true);
                 expect(result.children).toHaveProperty('executeScenarioAction');
-                expect(cancelInputs).toEqual([{onCancel: undefined, payload: undefined}]);
+                expect(cancelInputs).toEqual([{onCancel: undefined, payload: undefined, accountID: result.context.accountID}]);
 
                 actor.stop();
             });
@@ -1310,18 +1307,13 @@ describe('MFA cancel', () => {
 
         // A request already out may still land, so the offline shortcut leaves the scenario action to the online rules.
         const STEP_STATES_BEFORE_SCENARIO_ACTION = STEP_STATES.filter(({flow}) => !matchesState(EXECUTING_SCENARIO_ACTION, flow));
-        const OFFLINE_CANCEL_BREADCRUMB = ['Flow cancelled - closing directly', {hasScenario: true, isOffline: true}, 'warning'];
 
         /** A scenario whose `onCancel` sends a deny, so a test can tell the cancel logic never ran. */
         function createOnCancelContext() {
             const onCancel = jest.fn<Promise<CancelScenarioOutput>, []>(() => Promise.resolve(MFA_TEST_CANCEL_ERROR));
             const scenario = {...getScenarioConfig(AUTHORIZE_TRANSACTION), onCancel};
-            return {onCancel, context: {scenarioName: AUTHORIZE_TRANSACTION, scenario, payload: {transactionID: 'txn-offline'}}};
+            return {onCancel, context: {scenario, payload: {transactionID: 'txn-offline'}}};
         }
-
-        beforeEach(() => {
-            jest.mocked(addMFABreadcrumb).mockClear();
-        });
 
         // The states around the platform ceremonies, which `STEP_STATES` leaves out: online the `waitingTo*` and
         // `readyToRegister` states pass straight through, and the dialog moves a running ceremony back to them. Offline
@@ -1347,7 +1339,6 @@ describe('MFA cancel', () => {
             const result = actor.getSnapshot();
             expect(result.matches(MFA_STATE.CLOSING)).toBe(true);
             expect(snapshotToState(result).isCancelConfirmVisible).toBe(false);
-            expect(addMFABreadcrumb).toHaveBeenCalledWith(...OFFLINE_CANCEL_BREADCRUMB);
 
             actor.stop();
         });
@@ -1387,7 +1378,6 @@ describe('MFA cancel', () => {
 
                 // Then the modal closes instead of moving to cancelling, which would wait on a request that can't go out
                 expect(actor.getSnapshot().matches(MFA_STATE.CLOSING)).toBe(true);
-                expect(addMFABreadcrumb).toHaveBeenCalledWith(...OFFLINE_CANCEL_BREADCRUMB);
 
                 actor.stop();
             },
@@ -1404,7 +1394,6 @@ describe('MFA cancel', () => {
 
             // Then the flow waits for the request already out instead of dropping its result, the same as online
             expect(matchesState(openAt(CANCELLING_IN_FLIGHT, HIDDEN, OFFLINE), actor.getSnapshot().value)).toBe(true);
-            expect(addMFABreadcrumb).not.toHaveBeenCalledWith(...OFFLINE_CANCEL_BREADCRUMB);
 
             actor.stop();
         });
@@ -1424,7 +1413,6 @@ describe('MFA cancel', () => {
             expect(result.context.error?.reason).toBe(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNCONFIRMED);
             expect(result.context.isCancelConfirmed).toBe(false);
             expect(onCancel).not.toHaveBeenCalled();
-            expect(addMFABreadcrumb).not.toHaveBeenCalledWith(...OFFLINE_CANCEL_BREADCRUMB);
 
             actor.stop();
         });
@@ -1466,9 +1454,8 @@ describe('MFA cancel', () => {
             actor.start();
             actor.send({type: 'REQUEST_CANCEL'});
 
-            // Then the outcome's own back closes the modal and the offline cancel stays out of it, since there is nothing left to cancel
+            // Then the outcome's own back closes the modal, since there is nothing left to cancel
             expect(actor.getSnapshot().matches(MFA_STATE.CLOSING)).toBe(true);
-            expect(addMFABreadcrumb).not.toHaveBeenCalledWith(...OFFLINE_CANCEL_BREADCRUMB);
 
             actor.stop();
         });

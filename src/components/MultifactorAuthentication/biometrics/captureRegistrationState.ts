@@ -18,7 +18,7 @@ type MFARegistrationStateSnapshot = {
 /**
  * Builds the account/device registration snapshot used for flow-boundary routing decisions and
  * telemetry. This is the one non-React implementation, shared by the provider's start-of-flow read,
- * the machine's registration decision (`loadRegistrationState`) and the finalize-outcome actor's
+ * the machine's registration decision (`loadRegistrationState`) and the flow recorder's
  * end-of-flow read, so none of them can drift into a separate snapshot of the same signals (see the
  * "keep both implementations aligned" comment on the platform-resolved `areLocalCredentialsKnownToServer`).
  */

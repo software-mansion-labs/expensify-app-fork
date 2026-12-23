@@ -242,7 +242,7 @@ const ROUTINE_FAILURES = new Set<ReasonValue>([
 ]);
 
 /** Non-error flow outcomes that are not MFA successes but represent valid, expected terminal states (e.g. user-initiated deny). Logged at 'info' level. */
-const ALTERNATIVE_OUTCOMES = new Set<ReasonValue>([REASON.FLOW_OUTCOMES.TRANSACTION_DENIED]);
+const ALTERNATIVE_OUTCOMES = new Set<ReasonValue>([REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, REASON.FLOW_OUTCOMES.FRAUD_REPORTED]);
 
 /**
  * Local credential failures that confirm the device credential is unusable, so it should be deleted
@@ -279,6 +279,7 @@ const ANOMALOUS_FAILURES = new Set<ReasonValue>([
     REASON.LOCAL_ERRORS.UNRECOGNIZED,
     REASON.LOCAL_ERRORS.SIGNATURE_MISSING,
     REASON.LOCAL_ERRORS.LOCAL_CREDENTIAL_UPDATE_FAILED,
+    REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
     REASON.LOCAL_ERRORS.WEBAUTHN.INVALID_STATE,
     REASON.LOCAL_ERRORS.WEBAUTHN.SECURITY_ERROR,
     REASON.LOCAL_ERRORS.WEBAUTHN.CONSTRAINT_ERROR,
@@ -464,11 +465,32 @@ const SHARED_VALUES = {
      */
     DENY_REQUEST_TIMEOUT_MS: 15 * 1000,
 
-    /** Why the flow re-sent a scenario action, reported with the flow outcome. */
-    RESEND_REASON: {
-        NO_RESPONSE: 'noResponse',
-        TIMEOUT: 'timeout',
+    /** How a flow ended, reported with its outcome. */
+    FLOW_EXIT: {
+        /** The flow reached its outcome, successful or not. */
+        OUTCOME: 'outcome',
+        /** The user left offline, which closes the modal without an outcome. */
+        CANCELLED_OFFLINE: 'cancelledOffline',
+        /** Another session became active before the flow had its outcome. */
+        ACCOUNT_CHANGED: 'accountChanged',
+        /** The user signed out or the MFA provider unmounted while the flow was running. */
+        STOPPED: 'stopped',
     },
+
+    /** Where a scenario action failed, for scenarios whose action does more than one request, like adding a card to a digital wallet. */
+    FAILURE_SOURCE: {
+        /** The native wallet finished without adding the card. */
+        WALLET_STATUS: 'walletStatus',
+        /** The backend refused or didn't return the card data the wallet needs. */
+        BACKEND: 'backend',
+        /** A request of the action got no answer, which the reason doesn't say when it only picks the failure screen. */
+        NO_RESPONSE: 'noResponse',
+        /** The native wallet module threw. */
+        NATIVE_EXCEPTION: 'nativeException',
+    },
+
+    /** The most breadcrumbs a flow leaves for network changes alone, so a flapping connection can't push the flow's steps out of the trail. */
+    MAX_NETWORK_BREADCRUMBS: 10,
 
     /** Stable testIDs shared between MFA views and tests. */
     TEST_ID: {

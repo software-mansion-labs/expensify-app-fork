@@ -11,7 +11,7 @@ import {matchesState} from 'xstate';
 // Reachability is asserted on the unfiltered shortest paths, so it also covers routes the UI walk in
 // `viewMatchesMachine.test.tsx` cannot drive (a delayed transition or going offline, for example). Every step
 // of the driving journeys counts too, because some states need actor results the generated paths don't offer,
-// such as a lost answer. A failure here means the machine itself lost the state, not that the UI harness broke.
+// such as a recoverable failure. A failure here means the machine itself lost the state, not that the UI harness broke.
 describe('every stable MFA state is reachable in the machine chart', () => {
     const reachableStateValues = [
         ...getMfaShortestPaths().map((path) => path.state.value),

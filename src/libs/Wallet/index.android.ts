@@ -13,6 +13,7 @@ import {addCardToGoogleWallet, checkWalletAvailability, getCardStatusBySuffix, g
 import type {AddCardToWalletOptions} from './types';
 
 import isCardStatusInWallet from './isCardStatusInWallet';
+import WalletProvisioningError from './WalletProvisioningError';
 
 // The backend accepts a token requestor ID of up to 15 digits
 const TOKEN_REQUESTOR_ID_REGEX = /^\d{1,15}$/;
@@ -127,10 +128,35 @@ async function handleAddCardToWallet(card: Card, cardHolderName: string, _cardDe
 
     // A UK/EU card can only answer Google with the token from the verified call, without one it stays on the legacy flow
     const isGoogleOpaquePaymentCardSupported = isUkEuCard ? !!walletProvisioningToken : isUnifiedPushProvisioningEnabled;
-    return addCardToGoogleWallet(
-        {...cardData, isGoogleOpaquePaymentCardSupported},
-        isGoogleOpaquePaymentCardSupported ? createPaymentCredentialsHandler(card, walletData, signal, walletProvisioningToken) : rejectPaymentCredentials,
-    );
+    const googleCardData = {...cardData, isGoogleOpaquePaymentCardSupported};
+    const answerCredentialsRequest = isGoogleOpaquePaymentCardSupported ? createPaymentCredentialsHandler(card, walletData, signal, walletProvisioningToken) : rejectPaymentCredentials;
+
+    // Without MFA the callers only handle the wallet's own status and errors, so a backend failure isn't thrown to them.
+    if (!authentication) {
+        return addCardToGoogleWallet(googleCardData, answerCredentialsRequest);
+    }
+
+    // Google reports a failed credentials request as its own failure, so the backend one is kept here to be thrown instead.
+    let backendFailure: WalletProvisioningError | undefined;
+    // After a cancel the request fails because the flow was left, so its failure isn't the reason the flow ended.
+    const getBackendFailure = () => (signal?.aborted ? undefined : backendFailure);
+    const status = await addCardToGoogleWallet(googleCardData, async (request) => {
+        // Google can ask again after a failure, and only the last request says why the attempt failed.
+        backendFailure = undefined;
+        try {
+            return await answerCredentialsRequest(request);
+        } catch (error) {
+            backendFailure = error instanceof WalletProvisioningError ? error : undefined;
+            throw error;
+        }
+    }).catch((error: unknown) => {
+        throw getBackendFailure() ?? error;
+    });
+    const failure = status === 'error' ? getBackendFailure() : undefined;
+    if (failure) {
+        throw failure;
+    }
+    return status;
 }
 
 function isCardInWallet(card: Card): Promise<boolean> {

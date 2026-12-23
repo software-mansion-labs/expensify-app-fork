@@ -1,13 +1,20 @@
-import {getErrorMessage} from '@libs/ErrorUtils';
+import {getErrorNameAndCode} from '@libs/ErrorUtils';
+
+import type {ValueOf} from 'type-fest';
 
 import type {MultifactorAuthenticationReason} from './types';
 
 import VALUES from './VALUES';
 
+type MFAFailureSource = ValueOf<typeof VALUES.FAILURE_SOURCE>;
+
 type MFAError = {
     readonly reason: MultifactorAuthenticationReason;
     readonly httpStatusCode?: number;
     readonly message: string | undefined;
+
+    /** Which part of the scenario action failed, for the scenarios that can tell. */
+    readonly source?: MFAFailureSource;
 };
 
 function createLocalMFAError(reason: MultifactorAuthenticationReason, message: string | undefined): MFAError {
@@ -19,9 +26,18 @@ function createMFAErrorFromApiResponse(httpStatusCode: number | undefined, reaso
     return {reason: resolvedReason, httpStatusCode, message};
 }
 
+/**
+ * Describes a caught exception for an MFA error's message by its name and code only. The message is reported with the flow
+ * outcome, and an exception's own text can hold user data, like an account or credential ID.
+ */
+function describeException(thrown: unknown): string {
+    const {errorName, errorCode} = getErrorNameAndCode(thrown);
+    return errorCode === undefined ? errorName : `${errorName} (code: ${errorCode})`;
+}
+
 /** Builds the error for an actor that unexpectedly rejected instead of returning a failed result. */
 function createUnhandledExceptionMFAError(stepLabel: string, thrown: unknown): MFAError {
-    return createLocalMFAError(VALUES.REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, `${stepLabel} threw: ${getErrorMessage(thrown)}`);
+    return createLocalMFAError(VALUES.REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, `${stepLabel} threw: ${describeException(thrown)}`);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- {} means "no additional data fields" as default generic parameter
@@ -45,5 +61,5 @@ function getMFAFailureError(result: MFAResult): MFAError {
     return result.error;
 }
 
-export type {MFAError, MFAResult};
-export {createCanceledMFAResult, createLocalMFAError, createMFAErrorFromApiResponse, createUnhandledExceptionMFAError, getMFAFailureError};
+export type {MFAError, MFAFailureSource, MFAResult};
+export {createCanceledMFAResult, createLocalMFAError, createMFAErrorFromApiResponse, createUnhandledExceptionMFAError, describeException, getMFAFailureError};

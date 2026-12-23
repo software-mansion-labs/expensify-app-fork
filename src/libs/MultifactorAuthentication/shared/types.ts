@@ -76,6 +76,9 @@ type MultifactorAuthenticationCallbackInput = {
 
     /** Whether the user confirmed a cancel, in which case the scenario's `onCancel` already ran */
     isCancelConfirmed: boolean;
+
+    /** The account that started the flow. Another one can be active by the time the callback runs. */
+    accountID: number | undefined;
 };
 
 /**

@@ -79,6 +79,21 @@ describe('forwardLogsToSentry', () => {
         expect(breadcrumb?.data).not.toHaveProperty('transactionID');
     });
 
+    it('keeps the transaction of an MFA line in the log but not in its breadcrumb', () => {
+        // Given an [MFA] line that names a transaction
+        const packet = packetWith('[info] [MFA] Deny answer lost', {mfa: {transactionID: 'txn-1', isResent: true}});
+
+        // When the packet is mirrored to Sentry
+        forwardLogsToSentry(packet);
+
+        // Then only the log names it, because a breadcrumb stays in memory and would reach the events of the next account
+        const logParams = jest.mocked(Sentry.logger.info).mock.calls.at(0)?.[1];
+        const breadcrumbData = jest.mocked(Sentry.addBreadcrumb).mock.calls.at(0)?.[0].data;
+        expect(logParams).toHaveProperty(['mfa.transactionID'], 'txn-1');
+        expect(breadcrumbData).toHaveProperty(['mfa.isResent'], true);
+        expect(breadcrumbData).not.toHaveProperty(['mfa.transactionID']);
+    });
+
     it('forwards a swallowed navigation call as an error, carrying the method and its call site', () => {
         // Given an inert navigation call reported by the withNavigationFallback stub, at alert level with a stack
         const packet = packetWith('[alrt] [withNavigationFallback] ignored navigation.setParams() outside a navigator screen', {

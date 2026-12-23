@@ -52,6 +52,8 @@ describe('AddToDigitalWallet scenario', () => {
         };
         expect(response.reason).toBe(expectedReasons[status]);
         expect(response).not.toHaveProperty('body');
+        // Only an error is a failure of the wallet, a cancel is the user's choice.
+        expect(response.failureSource).toBe(status === 'error' ? CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.WALLET_STATUS : undefined);
         expect(getPaymentMethods).not.toHaveBeenCalled();
     });
 
@@ -65,7 +67,25 @@ describe('AddToDigitalWallet scenario', () => {
         const response = await AddToDigitalWallet.action(params, undefined);
 
         // Then the wallet reason replaces the backend one and the message keeps the backend detail.
-        expect(response).toEqual({...failure, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, message: `${failure.reason} - ${message}`});
+        expect(response).toEqual({
+            ...failure,
+            reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
+            message: `${failure.reason} - ${message}`,
+            failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.BACKEND,
+        });
+    });
+
+    it('keeps the wallet reason but says the answer was lost when the request got none', async () => {
+        // Given a provisioning request that never got an answer
+        const {REASON, FAILURE_SOURCE} = CONST.MULTIFACTOR_AUTHENTICATION;
+        const failure = {httpStatusCode: 0, reason: REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE, message: undefined, failureSource: FAILURE_SOURCE.NO_RESPONSE};
+        jest.mocked(handleAddCardToWallet).mockRejectedValue(new WalletProvisioningError(failure));
+
+        // When the scenario catches that failure
+        const response = await AddToDigitalWallet.action(params, undefined);
+
+        // Then the wallet screen still shows, and telemetry can tell a lost connection from a refusal of the backend
+        expect(response).toMatchObject({reason: REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, failureSource: FAILURE_SOURCE.NO_RESPONSE});
     });
 
     it.each(['401 Authentication required', '401 Unauthorized', '401 Registration required', '401 Invalid signed challenge', '400 Invalid authentication method'])(
@@ -90,8 +110,13 @@ describe('AddToDigitalWallet scenario', () => {
         // When the scenario normalizes it.
         const response = await AddToDigitalWallet.action(params, undefined);
 
-        // Then only the wallet reason is exposed.
-        expect(response).toEqual({httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, message: undefined});
+        // Then only the wallet reason and the source are exposed.
+        expect(response).toEqual({
+            httpStatusCode: undefined,
+            reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
+            message: undefined,
+            failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NATIVE_EXCEPTION,
+        });
     });
 
     it.each([CONST.PLATFORM.IOS, CONST.PLATFORM.ANDROID])('refreshes successful %s tokenization and skips the MFA success screen', async (platform) => {
@@ -99,7 +124,7 @@ describe('AddToDigitalWallet scenario', () => {
         jest.mocked(getPlatform).mockReturnValue(platform);
 
         // When the provider invokes the scenario completion callback.
-        const result = await AddToDigitalWallet.callback(true, {httpStatusCode: 200, isCancelConfirmed: false}, params);
+        const result = await AddToDigitalWallet.callback(true, {httpStatusCode: 200, isCancelConfirmed: false, accountID: undefined}, params);
 
         // Then cards and the wallet status refresh once and only iOS retains the added-card navigation.
         expect(getPaymentMethods).toHaveBeenCalledTimes(1);
@@ -117,7 +142,7 @@ describe('AddToDigitalWallet scenario', () => {
         // When the provider completes the failed scenario.
         const result = await AddToDigitalWallet.callback(
             false,
-            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, isCancelConfirmed: false},
+            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, isCancelConfirmed: false, accountID: undefined},
             params,
         );
 
@@ -133,7 +158,7 @@ describe('AddToDigitalWallet scenario', () => {
         // When the provider completes the canceled scenario.
         const result = await AddToDigitalWallet.callback(
             false,
-            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_CANCELED, isCancelConfirmed: false},
+            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_CANCELED, isCancelConfirmed: false, accountID: undefined},
             params,
         );
 
@@ -147,7 +172,7 @@ describe('AddToDigitalWallet scenario', () => {
         // When the provider completes the canceled scenario.
         const result = await AddToDigitalWallet.callback(
             false,
-            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED, isCancelConfirmed: false},
+            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED, isCancelConfirmed: false, accountID: undefined},
             params,
         );
 
@@ -156,17 +181,22 @@ describe('AddToDigitalWallet scenario', () => {
         expect(getPaymentMethods).not.toHaveBeenCalled();
     });
 
-    it('keeps the generic cancel reason when the flow was aborted', async () => {
-        // Given the MFA flow was aborted while the wallet sheet reported a cancel.
-        jest.mocked(handleAddCardToWallet).mockResolvedValue('canceled');
+    it.each([
+        {description: 'reports a cancel', settle: () => jest.mocked(handleAddCardToWallet).mockResolvedValue('canceled')},
+        {description: 'reports an error', settle: () => jest.mocked(handleAddCardToWallet).mockResolvedValue('error')},
+        {description: 'rejects', settle: () => jest.mocked(handleAddCardToWallet).mockRejectedValue(new Error('native failure'))},
+    ])('keeps the generic cancel reason when the flow was aborted and the wallet $description', async ({settle}) => {
+        // Given the MFA flow was aborted while the wallet sheet was open.
+        settle();
         const controller = new AbortController();
         controller.abort();
 
         // When the scenario action normalizes the result.
         const response = await AddToDigitalWallet.action(params, {signal: controller.signal});
 
-        // Then the flow cancel reason wins over the wallet sheet one.
+        // Then the flow cancel reason wins and no failure source is named, since the user ended the flow.
         expect(response.reason).toBe(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED);
+        expect(response).not.toHaveProperty('failureSource');
     });
 
     it('only overrides the failure screen for the wallet reason', () => {
