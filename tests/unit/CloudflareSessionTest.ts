@@ -649,6 +649,49 @@ describe('isSessionNearExpiry', () => {
     });
 });
 
+describe('getAccessTokenAfterRefresh', () => {
+    it('takes the token from a renewal storage does not hold', async () => {
+        // Given a renewal that finishes after a round trip in another tab saved a newer session, so its pair isn't saved
+        seedSession(SESSION_A);
+        const refreshDeferred = Promise.withResolvers<CloudflareSession>();
+        jest.mocked(oAuthClient.refreshTokens).mockReturnValue(refreshDeferred.promise);
+        const refresh = SessionActions.refreshCloudflareSession(SESSION_A.accessToken);
+        seedSession(SESSION_C);
+        refreshDeferred.resolve(SESSION_B);
+        const result = await refresh;
+
+        // When the request that asked for the renewal picks its token
+        // Then it gets the renewed one from the result.
+        // Catches reading storage after a renewal, which would send another session's token, or none after a sign-out
+        expect(SessionActions.getAccessTokenAfterRefresh(result)).toBe(SESSION_B.accessToken);
+    });
+
+    it('takes the newer token from storage when the renewal was skipped for it', async () => {
+        // Given another tab already renewed, so this tab's renewal skips without a pair of its own
+        seedSession(SESSION_B);
+        const result = await SessionActions.refreshCloudflareSession(SESSION_A.accessToken);
+
+        // When the request picks its token
+        // Then it gets the other tab's token from storage.
+        // Catches a skipped renewal yielding no token, so the request goes out without a bearer
+        expect(result).toEqual({status: 'skipped-newer-token'});
+        expect(SessionActions.getAccessTokenAfterRefresh(result)).toBe(SESSION_B.accessToken);
+    });
+
+    it('has no token after a refused renewal', async () => {
+        // Given a renewal Cloudflare refused, which leaves the session in storage but reading as none in this tab
+        seedSession(SESSION_A);
+        jest.mocked(oAuthClient.refreshTokens).mockRejectedValue(new oAuthClient.OAuthError('invalid_grant'));
+        const result = await SessionActions.refreshCloudflareSession(SESSION_A.accessToken);
+
+        // When the request picks its token
+        // Then there is none.
+        // Catches reading the raw stored entry, which would send the refused session's token
+        expect(result).toEqual({status: 'reauth-required'});
+        expect(SessionActions.getAccessTokenAfterRefresh(result)).toBeUndefined();
+    });
+});
+
 describe('native platform safety', () => {
     it('the real getWebCrypto resolves to the native stub here: import-safe and inert', () => {
         // Given the real (unmocked) getWebCrypto. Jest-expo's haste config resolves index.native.ts, the same file native builds get.
