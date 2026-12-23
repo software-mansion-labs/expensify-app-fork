@@ -88,6 +88,7 @@ describe('MFA outcome finalization', () => {
                 scenarioResponse: MFA_TEST_SCENARIO_RESPONSE,
                 error: undefined,
                 isCancelConfirmed: false,
+                accountID: context.accountID,
             });
 
             actor.stop();

@@ -148,6 +148,7 @@ const finalizeOutcomeActor = fromPromise<FinalizeOutcomeOutput, FinalizeOutcomeI
         reason: input.scenarioResponse?.reason ?? input.error?.reason,
         body: input.scenarioResponse?.body,
         isCancelConfirmed: input.isCancelConfirmed,
+        accountID: input.accountID,
     };
 
     let callbackResponse: MultifactorAuthenticationCallbackResponse;
@@ -168,7 +169,7 @@ const finalizeOutcomeActor = fromPromise<FinalizeOutcomeOutput, FinalizeOutcomeI
  */
 const cancelScenarioActor = fromPromise<CancelScenarioOutput, CancelScenarioInput>(async ({input}) => {
     if (input.onCancel) {
-        return input.onCancel(input.payload);
+        return input.onCancel(input.payload, input.accountID);
     }
     return createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED, 'User cancelled the MFA flow');
 });

@@ -113,11 +113,11 @@ function addTransitionBreadcrumb({scenarioName, reportFailure}: FlowRecord, {eve
 
 function recordTransition(flow: FlowRecord, transition: FlowTransition, context: MfaContext): FlowRecord {
     const {from, to, result, isNetworkDependent} = transition;
-    const hasMoved = to.step !== from.step || to.isCancelConfirmVisible !== from.isCancelConfirmVisible || result !== undefined;
+    const shouldRecordTransition = to.step !== from.step || to.isCancelConfirmVisible !== from.isCancelConfirmVisible || result !== undefined;
     // A network change alone says something only while the flow depends on the network.
-    const isNetworkBreadcrumb = !hasMoved && to.isOffline !== from.isOffline && isNetworkDependent && flow.networkBreadcrumbCount < MAX_NETWORK_BREADCRUMBS;
+    const isNetworkBreadcrumb = !shouldRecordTransition && to.isOffline !== from.isOffline && isNetworkDependent && flow.networkBreadcrumbCount < MAX_NETWORK_BREADCRUMBS;
 
-    if (hasMoved || isNetworkBreadcrumb) {
+    if (shouldRecordTransition || isNetworkBreadcrumb) {
         addTransitionBreadcrumb(flow, transition);
     }
     return {
@@ -183,7 +183,7 @@ async function reportOutcome(flow: FlowRecord, exit: MFAFlowExit, lastStep: Flow
         isAuthorizationComplete: context.scenarioResponse !== undefined,
         softPromptApproved: context.softPromptApproved,
         recoveryAttempts: context.recoveryAttempts,
-        ...summarizeHistory(flow.history, lastStep, error?.reason),
+        ...summarizeHistory(flow.history, lastStep, error),
         startState,
     };
 

@@ -223,6 +223,21 @@ describe('trackMFAFlowOutcome', () => {
         expect(mockCaptureMessage).toHaveBeenCalledTimes(issueCount);
     });
 
+    it.each([
+        {wasOnlineThroughWait: false, issueCount: 0},
+        {wasOnlineThroughWait: true, issueCount: 1},
+    ])('opens $issueCount issues for an unanswered wallet request when wasOnlineThroughWait is $wasOnlineThroughWait', ({wasOnlineThroughWait, issueCount}) => {
+        // Given a wallet failure whose source says the answer was lost
+        const {FAILURE_SOURCE} = CONST.MULTIFACTOR_AUTHENTICATION;
+        const error = {...createMFAErrorFromApiResponse(0, REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED), source: FAILURE_SOURCE.NO_RESPONSE};
+
+        // When its outcome is tracked
+        trackMFAFlowOutcome(buildContext({isSuccessful: false, error, wasOnlineThroughWait}));
+
+        // Then a dropped connection stays quiet, while a server that hangs still asks for attention
+        expect(mockCaptureMessage).toHaveBeenCalledTimes(issueCount);
+    });
+
     it('keeps an error the server answered with anomalous, whatever the network did', () => {
         // Given a server error in a flow marked as offline during a wait
         const context = buildContext({isSuccessful: false, error: createMFAErrorFromApiResponse(500, REASON.SERVER_ERRORS.UNRECOGNIZED, 'server failed'), wasOnlineThroughWait: false});

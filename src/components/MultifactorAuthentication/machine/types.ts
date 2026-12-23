@@ -212,6 +212,7 @@ type FinalizeOutcomeInput = {
     scenarioResponse: MultifactorAuthenticationScenarioResponse | undefined;
     error: MFAError | undefined;
     isCancelConfirmed: boolean;
+    accountID: number | undefined;
 };
 
 /**
@@ -225,12 +226,13 @@ type FinalizeOutcomeOutput = {
 };
 
 /**
- * Input the machine passes to the cancel actor: the scenario's optional cancel logic and its payload.
+ * Input the machine passes to the cancel actor: the scenario's optional cancel logic, its payload and the flow's account.
  * Named `payload` for the inspector masking, same as `FinalizeOutcomeInput`.
  */
 type CancelScenarioInput = {
     onCancel: MultifactorAuthenticationScenarioConfig['onCancel'];
     payload: MultifactorAuthenticationScenarioAdditionalParams<MultifactorAuthenticationScenario> | undefined;
+    accountID: number | undefined;
 };
 
 /** The cancel actor's result: the error the cancelled flow fails with, which picks the outcome screen. */

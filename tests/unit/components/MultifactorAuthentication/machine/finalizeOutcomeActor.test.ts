@@ -16,6 +16,8 @@ const mockAddMFABreadcrumb = jest.fn<void, unknown[]>();
 
 jest.mock('@components/MultifactorAuthentication/observability/breadcrumbs', () => ({__esModule: true, default: (...args: unknown[]) => mockAddMFABreadcrumb(...args)}));
 
+const ACCOUNT_ID = 12;
+
 function buildInput(overrides: Partial<FinalizeOutcomeInput> = {}): FinalizeOutcomeInput {
     return {
         callback: jest.fn().mockResolvedValue(CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN),
@@ -23,6 +25,7 @@ function buildInput(overrides: Partial<FinalizeOutcomeInput> = {}): FinalizeOutc
         scenarioResponse: MFA_TEST_SCENARIO_RESPONSE,
         error: undefined,
         isCancelConfirmed: false,
+        accountID: ACCOUNT_ID,
         ...overrides,
     };
 }
@@ -53,7 +56,7 @@ describe('finalizeOutcome actor', () => {
 
         expect(callback).toHaveBeenCalledWith(
             true,
-            {httpStatusCode: 200, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, body: {pin: '1234'}, isCancelConfirmed: false},
+            {httpStatusCode: 200, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, body: {pin: '1234'}, isCancelConfirmed: false, accountID: ACCOUNT_ID},
             {transactionID: 'txn-1'},
         );
         expect(snapshot.output).toEqual({callbackResponse: CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN});
@@ -68,7 +71,7 @@ describe('finalizeOutcome actor', () => {
 
         // `httpStatusCode` is undefined here (not `failureError.httpStatusCode`) - odd but deliberate
         // parity with legacy, which never fell back to the error's HTTP status for this field.
-        expect(callback).toHaveBeenCalledWith(false, {httpStatusCode: undefined, reason: failureError.reason, body: undefined, isCancelConfirmed: false}, undefined);
+        expect(callback).toHaveBeenCalledWith(false, {httpStatusCode: undefined, reason: failureError.reason, body: undefined, isCancelConfirmed: false, accountID: ACCOUNT_ID}, undefined);
     });
 
     it('tells the callback when the flow ended through a confirmed cancel', async () => {

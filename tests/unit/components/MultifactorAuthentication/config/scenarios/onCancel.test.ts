@@ -13,6 +13,7 @@ jest.mock('@userActions/MultifactorAuthentication', () => ({
 
 const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
 const TRANSACTION_ID = 'txn-cancel';
+const ACCOUNT_ID = 12;
 
 const denyTransactionMock = jest.mocked(denyTransaction);
 const {onCancel} = getScenarioConfig(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.AUTHORIZE_TRANSACTION);
@@ -27,11 +28,11 @@ describe('AuthorizeTransaction onCancel', () => {
         denyTransactionMock.mockResolvedValue({httpStatusCode: 200, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, message: undefined});
 
         // When the user cancels the authorize-transaction flow
-        await onCancel({transactionID: TRANSACTION_ID});
+        await onCancel({transactionID: TRANSACTION_ID}, ACCOUNT_ID);
 
         // Then exactly the transaction under review is denied once, because cancelling a 3DS challenge must decline that payment
         expect(denyTransactionMock).toHaveBeenCalledTimes(1);
-        expect(denyTransactionMock).toHaveBeenCalledWith({transactionID: TRANSACTION_ID});
+        expect(denyTransactionMock).toHaveBeenCalledWith({transactionID: TRANSACTION_ID}, ACCOUNT_ID);
     });
 
     it('returns the deny result, so a successful deny shows the transaction-denied screen', async () => {
@@ -39,7 +40,7 @@ describe('AuthorizeTransaction onCancel', () => {
         denyTransactionMock.mockResolvedValue({httpStatusCode: 200, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, message: undefined});
 
         // When the user cancels the flow
-        const error = await onCancel({transactionID: TRANSACTION_ID});
+        const error = await onCancel({transactionID: TRANSACTION_ID}, ACCOUNT_ID);
 
         // Then the deny response is passed through, because its reason is what picks the transaction-denied outcome screen
         expect(error).toEqual(createMFAErrorFromApiResponse(200, REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, undefined));
@@ -53,7 +54,7 @@ describe('AuthorizeTransaction onCancel', () => {
         denyTransactionMock.mockResolvedValue({httpStatusCode, reason, message: undefined});
 
         // When the user cancels the flow
-        const error = await onCancel({transactionID: TRANSACTION_ID});
+        const error = await onCancel({transactionID: TRANSACTION_ID}, ACCOUNT_ID);
 
         // Then the deny's reason is passed through, so the machine can weigh it against the approve result
         expect(error).toEqual(createMFAErrorFromApiResponse(httpStatusCode, reason, undefined));
@@ -64,7 +65,7 @@ describe('AuthorizeTransaction onCancel', () => {
         denyTransactionMock.mockResolvedValue({httpStatusCode: 400, reason: REASON.CLIENT_ERRORS.ALREADY_APPROVED_DENY_ATTEMPTED, message: 'Transaction already approved'});
 
         // When the user cancels the flow
-        const error = await onCancel({transactionID: TRANSACTION_ID});
+        const error = await onCancel({transactionID: TRANSACTION_ID}, ACCOUNT_ID);
 
         // Then the already-reviewed reason is kept, because the deny can't tell which approve went through
         expect(error.reason).toBe(REASON.CLIENT_ERRORS.ALREADY_APPROVED_DENY_ATTEMPTED);
@@ -73,7 +74,7 @@ describe('AuthorizeTransaction onCancel', () => {
     it('returns CANCELED without denying when the payload has no transaction', async () => {
         // Given a flow whose payload carries no transaction to deny
         // When the user cancels it
-        const error = await onCancel(undefined);
+        const error = await onCancel(undefined, ACCOUNT_ID);
 
         // Then nothing is denied and the outcome is a plain cancel, because there is no transaction the backend could decline
         expect(denyTransactionMock).not.toHaveBeenCalled();

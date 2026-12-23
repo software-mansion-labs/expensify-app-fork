@@ -83,7 +83,7 @@ export default {
                     ...error.response,
                     reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
                     message: [error.response.reason, error.response.message].filter(Boolean).join(' - '),
-                    failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.BACKEND,
+                    failureSource: error.response.failureSource ?? CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.BACKEND,
                 };
             }
             // Native exceptions can contain card data. Only the wallet failure reason and its source are exposed.

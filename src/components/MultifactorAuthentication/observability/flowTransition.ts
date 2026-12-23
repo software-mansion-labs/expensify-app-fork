@@ -5,6 +5,7 @@
 import type {MfaActorId, MfaMachineEvent} from '@components/MultifactorAuthentication/machine/machineEvents';
 import type {MfaSnapshot} from '@components/MultifactorAuthentication/machine/mfaMachine';
 
+import type {MFAError, MFAFailureSource} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import type {MultifactorAuthenticationReason} from '@libs/MultifactorAuthentication/shared/types';
 
 import CONST from '@src/CONST';
@@ -12,7 +13,7 @@ import CONST from '@src/CONST';
 import type {ValueOf} from 'type-fest';
 import type {StateValue} from 'xstate';
 
-const {MFA_STATE, REASON} = CONST.MULTIFACTOR_AUTHENTICATION;
+const {FAILURE_SOURCE, MFA_STATE, REASON} = CONST.MULTIFACTOR_AUTHENTICATION;
 
 /** Name of a state of the MFA machine. */
 type FlowStep = ValueOf<typeof MFA_STATE>;
@@ -45,6 +46,7 @@ type StepResult = {
     hasFailed: boolean;
     reason?: MultifactorAuthenticationReason;
     httpStatusCode?: number;
+    source?: MFAFailureSource;
 };
 
 type FlowTransition = {
@@ -87,6 +89,11 @@ function getPosition({value}: MfaSnapshot, previous: FlowPosition, isOfflineAtSt
     };
 }
 
+/** Whether the step failed because no answer came. A scenario whose reason picks its own failure screen says so in the source. */
+function isNoResponse({reason, source}: Pick<Partial<MFAError>, 'reason' | 'source'>): boolean {
+    return reason === REASON.LOCAL_ERRORS.NO_RESPONSE || source === FAILURE_SOURCE.NO_RESPONSE;
+}
+
 /** Returns what the event says about a finished step, or undefined for an event that finishes none. */
 function getStepResult(event: MfaMachineEvent): StepResult | undefined {
     if ('error' in event) {
@@ -101,7 +108,7 @@ function getStepResult(event: MfaMachineEvent): StepResult | undefined {
         return {actorId, hasFailed: false, reason: output.reason, httpStatusCode: output.httpStatusCode};
     }
     if ('success' in output && !output.success) {
-        return {actorId, hasFailed: true, reason: output.error.reason, httpStatusCode: output.error.httpStatusCode};
+        return {actorId, hasFailed: true, reason: output.error.reason, httpStatusCode: output.error.httpStatusCode, source: output.error.source};
     }
     return {actorId, hasFailed: false};
 }
@@ -122,5 +129,5 @@ function getFlowTransition(event: MfaMachineEvent, snapshot: MfaSnapshot, from: 
     return {eventType: event.type, from, to, result: getStepResult(event), isNetworkDependent: snapshot.hasTag('waitingForNetwork') || AWAITED_ACTORS.has(to.step)};
 }
 
-export {AWAITED_ACTORS, getEventName, getFlowTransition, INITIAL_POSITION};
+export {AWAITED_ACTORS, getEventName, getFlowTransition, INITIAL_POSITION, isNoResponse};
 export type {FlowPosition, FlowStep, FlowTransition, RecoveryCause};

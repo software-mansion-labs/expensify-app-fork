@@ -226,6 +226,22 @@ describe('Wallet platform provisioning', () => {
         expect(mockGoogle).not.toHaveBeenCalled();
     });
 
+    it.each(
+        (['ios', 'android'] as const).flatMap((platform) => [
+            {platform, description: 'an empty response', response: undefined},
+            {platform, description: 'UNABLE_TO_RETRY', response: createMock<APIResponse>({jsonCode: CONST.JSON_CODE.UNABLE_TO_RETRY})},
+        ]),
+    )('marks a $platform request resolved with $description as unanswered', async ({platform, response}) => {
+        // Given a request that failed on the way, which the API resolves instead of rejecting
+        mockRequest.mockResolvedValue(response);
+
+        // When the signed platform helper requests card data
+        const pending = (platform === 'ios' ? addIOS : addAndroid)(card, 'Jane', 'Card', {authentication});
+
+        // Then the failure says so, because its reason alone can't tell a lost connection from a refusal of the backend
+        await expect(pending).rejects.toMatchObject({response: {httpStatusCode: 0, failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NO_RESPONSE}});
+    });
+
     it('rejects a second iOS issuer callback instead of replaying a signed challenge', async () => {
         // Given Apple's Try Again reenters the issuer callback after successful provisioning.
         mockRequest.mockResolvedValue(createMock<APIResponse>({jsonCode: 200, ...iosPayload}));
@@ -627,8 +643,27 @@ describe('Android Unified Push Provisioning', () => {
 
             // Then the failure points at the request, not at the wallet, and the exception's message stays out of it
             expect(failure).toBeInstanceOf(WalletProvisioningError);
-            expect(failure).toHaveProperty('response', {httpStatusCode: 0, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE, message: undefined});
+            expect(failure).toHaveProperty('response', {
+                httpStatusCode: 0,
+                reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE,
+                message: undefined,
+                failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NO_RESPONSE,
+            });
             expect(String(failure)).not.toContain('private-marker');
+        });
+
+        it('says the answer was lost when the credentials request and its retry got none', async () => {
+            // Given a verified UK/EU attempt whose second request fails on the way twice
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            mockRequest.mockResolvedValue(createMock<APIResponse>({jsonCode: CONST.JSON_CODE.UNABLE_TO_RETRY}));
+            mockGoogleAskingForCredentials(() => Promise.resolve('error'));
+
+            // When Google ends the attempt because it got no credentials
+            const failure: unknown = await addAndroid(card, 'Jane', 'Card', options).catch((error: unknown) => error);
+
+            // Then the failure isn't reported as a refusal of the backend, which never answered
+            expect(mockRequest).toHaveBeenCalledTimes(3);
+            expect(failure).toHaveProperty('response.failureSource', CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NO_RESPONSE);
         });
 
         it('reports a backend failure when the credentials response misses a required field', async () => {

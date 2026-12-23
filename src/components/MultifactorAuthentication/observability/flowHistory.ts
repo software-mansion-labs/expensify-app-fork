@@ -4,14 +4,14 @@
  */
 import type {MfaActorId} from '@components/MultifactorAuthentication/machine/machineEvents';
 
-import type {MultifactorAuthenticationReason} from '@libs/MultifactorAuthentication/shared/types';
+import type {MFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
 
 import CONST from '@src/CONST';
 
 import type {FlowPosition, FlowStep, FlowTransition, RecoveryCause} from './flowTransition';
 import type {MFAFlowOutcome} from './trackMFAFlowOutcome';
 
-import {AWAITED_ACTORS, INITIAL_POSITION} from './flowTransition';
+import {AWAITED_ACTORS, INITIAL_POSITION, isNoResponse} from './flowTransition';
 
 const {MFA_STATE, REASON} = CONST.MULTIFACTOR_AUTHENTICATION;
 
@@ -133,7 +133,7 @@ function isScenarioAction(request: PendingRequest | undefined): request is Pendi
  */
 function isAnswerLost(request: PendingRequest, {result}: FlowTransition): boolean {
     if (result?.actorId === request.actorId) {
-        return result.reason === REASON.LOCAL_ERRORS.NO_RESPONSE;
+        return isNoResponse(result);
     }
     return isScenarioAction(request);
 }
@@ -145,7 +145,7 @@ function addToHistory(history: FlowHistory, transition: FlowTransition, recovery
     const endedRequest = history.pendingRequest?.actorId === pendingRequest?.actorId ? undefined : history.pendingRequest;
     const endedAction = isScenarioAction(endedRequest) ? endedRequest : undefined;
     const lostRequest = endedRequest && isAnswerLost(endedRequest, transition) ? endedRequest : undefined;
-    const hasMoved = to.step !== from.step;
+    const isStepChanged = to.step !== from.step;
 
     return {
         ...history,
@@ -154,8 +154,8 @@ function addToHistory(history: FlowHistory, transition: FlowTransition, recovery
         isRegistrationComplete: history.isRegistrationComplete || (result?.actorId === 'registerCredential' && !result.hasFailed),
         recoveredFrom: getRecoveredFrom(history, transition, recoveryAttempts),
         // The machine ignores these two events when its guards refuse them, so they count only when they moved the flow.
-        userRetries: history.userRetries + (eventType === 'RETRY_WITH_NEW_CHALLENGE' && hasMoved ? 1 : 0),
-        isCancelConfirmed: history.isCancelConfirmed || (eventType === 'CONFIRM_CANCEL' && hasMoved),
+        userRetries: history.userRetries + (eventType === 'RETRY_WITH_NEW_CHALLENGE' && isStepChanged ? 1 : 0),
+        isCancelConfirmed: history.isCancelConfirmed || (eventType === 'CONFIRM_CANCEL' && isStepChanged),
         cancelledInStep: CANCEL_STEPS.has(to.step) && !CANCEL_STEPS.has(from.step) ? from.step : history.cancelledInStep,
         pendingRequest,
         scenarioActionDurationMs: endedAction ? Date.now() - endedAction.startedAt : history.scenarioActionDurationMs,
@@ -165,11 +165,11 @@ function addToHistory(history: FlowHistory, transition: FlowTransition, recovery
 }
 
 /** Whether the device was online while the answer behind this error was lost. Undefined for an error no lost answer explains. */
-function getWasOnlineThroughWait({wasOnlineThroughLostWait, wasOnlineThroughLostAction}: FlowHistory, reason: MultifactorAuthenticationReason | undefined): boolean | undefined {
-    if (reason === REASON.LOCAL_ERRORS.UNCONFIRMED) {
+function getWasOnlineThroughWait({wasOnlineThroughLostWait, wasOnlineThroughLostAction}: FlowHistory, error: MFAError | undefined): boolean | undefined {
+    if (error?.reason === REASON.LOCAL_ERRORS.UNCONFIRMED) {
         return wasOnlineThroughLostAction;
     }
-    return reason === REASON.LOCAL_ERRORS.NO_RESPONSE ? wasOnlineThroughLostWait : undefined;
+    return error && isNoResponse(error) ? wasOnlineThroughLostWait : undefined;
 }
 
 /** The fields of the outcome that come from the history. */
@@ -189,9 +189,9 @@ type HistorySummary = Pick<
 /**
  * Sums the history up for the outcome.
  * @param lastStep The step the flow was in before the event that ended it.
- * @param reason The error the flow ended with.
+ * @param error The error the flow ended with.
  */
-function summarizeHistory(history: FlowHistory, lastStep: FlowStep, reason: MultifactorAuthenticationReason | undefined): HistorySummary {
+function summarizeHistory(history: FlowHistory, lastStep: FlowStep, error: MFAError | undefined): HistorySummary {
     const {
         startedAt,
         isRegistrationComplete,
@@ -219,7 +219,7 @@ function summarizeHistory(history: FlowHistory, lastStep: FlowStep, reason: Mult
         // An action still running when the flow is cut off counts up to that moment.
         scenarioActionDurationMs: isScenarioAction(pendingRequest) ? now - pendingRequest.startedAt : scenarioActionDurationMs,
         flowDurationMs: now - startedAt,
-        wasOnlineThroughWait: getWasOnlineThroughWait(history, reason),
+        wasOnlineThroughWait: getWasOnlineThroughWait(history, error),
     };
 }
 

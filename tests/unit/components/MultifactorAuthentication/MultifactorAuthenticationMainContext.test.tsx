@@ -585,7 +585,7 @@ describe('Wallet MFA provider', () => {
 
         // Then its denial request and established failure outcome are unchanged.
         await waitFor(() => expect(internal.state.error?.reason).toBe(REASON.FLOW_OUTCOMES.TRANSACTION_DENIED));
-        expect(denyTransaction).toHaveBeenCalledWith({transactionID: 'transaction'});
+        expect(denyTransaction).toHaveBeenCalledWith({transactionID: 'transaction'}, mockAccountID);
         expect(internal.state.scenarioResponse).toBeUndefined();
     });
 

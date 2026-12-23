@@ -61,7 +61,7 @@ function getOnCancel(context: MfaContext): CancelScenarioInput['onCancel'] {
 
 /** Input of the `cancelScenario` actor, invoked the same way by `cancelling` and `cancellingInFlight`. */
 function getCancelScenarioInput({context}: {context: MfaContext}): CancelScenarioInput {
-    return {onCancel: getOnCancel(context), payload: context.payload};
+    return {onCancel: getOnCancel(context), payload: context.payload, accountID: context.accountID};
 }
 
 /** A scenario with `shouldHideModalOnSuccess` has an invisible modal from the moment its action succeeds until the modal is gone. */
@@ -878,6 +878,7 @@ const MFAMachine = setup({
                                                 scenarioResponse: context.scenarioResponse,
                                                 error: context.error,
                                                 isCancelConfirmed: context.isCancelConfirmed,
+                                                accountID: context.accountID,
                                             };
                                         },
                                         onDone: [

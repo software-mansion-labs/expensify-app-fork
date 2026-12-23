@@ -440,7 +440,7 @@ describe('MFA recovery', () => {
             // Then the flow cancels as usual, because recovery left nothing in flight for a deny to race
             expect(actor.getSnapshot().matches(CANCELLING)).toBe(true);
             expect(onCancel).toHaveBeenCalledTimes(1);
-            expect(onCancel).toHaveBeenCalledWith(CANCEL_PAYLOAD);
+            expect(onCancel).toHaveBeenCalledWith(CANCEL_PAYLOAD, actor.getSnapshot().context.accountID);
 
             actor.stop();
         });

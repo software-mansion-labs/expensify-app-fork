@@ -323,7 +323,7 @@ describe('MFA cancel', () => {
 
             // Then the cancel actor gets the scenario's cancel inputs
             // BIOMETRICS_TEST defines no `onCancel`, so the actor falls back to the default cancel error.
-            expect(receivedInput).toEqual({onCancel: undefined, payload: undefined});
+            expect(receivedInput).toEqual({onCancel: undefined, payload: undefined, accountID: actor.getSnapshot().context.accountID});
 
             actor.stop();
         });
@@ -1249,7 +1249,7 @@ describe('MFA cancel', () => {
                 const result = actor.getSnapshot();
                 expect(matchesState(openAt(CANCELLING_IN_FLIGHT), result.value)).toBe(true);
                 expect(result.children).toHaveProperty('executeScenarioAction');
-                expect(cancelInputs).toEqual([{onCancel: undefined, payload: undefined}]);
+                expect(cancelInputs).toEqual([{onCancel: undefined, payload: undefined, accountID: result.context.accountID}]);
 
                 actor.stop();
             });

@@ -56,6 +56,7 @@ const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
 
 const CARD_ID = '4242';
 const TRANSACTION_ID = 'txn-77';
+const ACCOUNT_ID = 12;
 const REVEALED_PIN = '9182';
 const REVEALED_CARD_DETAILS = {pan: '4111111111111111', expiration: '12/29', cvv: '737'};
 
@@ -95,6 +96,7 @@ async function runScenario(scenarioName: MultifactorAuthenticationScenario, {sce
         scenarioResponse,
         error,
         isCancelConfirmed,
+        accountID: ACCOUNT_ID,
     };
     const {finalizeOutcome} = createActors();
     const actorRef = createActor(finalizeOutcome, {input});
@@ -261,7 +263,7 @@ describe('MFA scenario callbacks through the finalize-outcome actor', () => {
             const output = await runScenario(SCENARIO.AUTHORIZE_TRANSACTION, {error: createLocalMFAError(REASON.LOCAL_ERRORS.HSM.CANCELED, undefined), payload});
 
             expect(output).toEqual({callbackResponse: CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN});
-            expect(fireAndForgetDenyTransaction).toHaveBeenCalledWith({transactionID: TRANSACTION_ID});
+            expect(fireAndForgetDenyTransaction).toHaveBeenCalledWith({transactionID: TRANSACTION_ID}, ACCOUNT_ID);
         });
 
         it('sends no deny when the user closes an unconfirmed approve, since it may have gone through', async () => {

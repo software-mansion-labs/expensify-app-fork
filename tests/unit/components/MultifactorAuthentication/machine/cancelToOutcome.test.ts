@@ -47,7 +47,11 @@ describe('MFA cancel through to the outcome', () => {
 
         // Then the cancel runs through the normal failure outcome, so the callback learns the flow was cancelled
         expect(actor.getSnapshot().context.error).toEqual(canceledError);
-        expect(callback).toHaveBeenCalledWith(false, {httpStatusCode: undefined, reason: REASON.LOCAL_ERRORS.CANCELED, body: undefined, isCancelConfirmed: true}, undefined);
+        expect(callback).toHaveBeenCalledWith(
+            false,
+            {httpStatusCode: undefined, reason: REASON.LOCAL_ERRORS.CANCELED, body: undefined, isCancelConfirmed: true, accountID: actor.getSnapshot().context.accountID},
+            undefined,
+        );
 
         actor.stop();
     });
@@ -64,9 +68,13 @@ describe('MFA cancel through to the outcome', () => {
         const actor = await confirmCancelOnSoftPrompt(scenario, payload);
 
         // Then the deny error, not a generic cancel, reaches the callback, so callers learn the transaction was denied
-        expect(onCancel).toHaveBeenCalledWith(payload);
+        expect(onCancel).toHaveBeenCalledWith(payload, actor.getSnapshot().context.accountID);
         expect(actor.getSnapshot().context.error).toBe(deniedError);
-        expect(callback).toHaveBeenCalledWith(false, {httpStatusCode: undefined, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, body: undefined, isCancelConfirmed: true}, payload);
+        expect(callback).toHaveBeenCalledWith(
+            false,
+            {httpStatusCode: undefined, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, body: undefined, isCancelConfirmed: true, accountID: actor.getSnapshot().context.accountID},
+            payload,
+        );
 
         actor.stop();
     });

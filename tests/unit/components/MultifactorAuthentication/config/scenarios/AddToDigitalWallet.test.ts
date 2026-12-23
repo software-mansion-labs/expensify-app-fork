@@ -75,6 +75,19 @@ describe('AddToDigitalWallet scenario', () => {
         });
     });
 
+    it('keeps the wallet reason but says the answer was lost when the request got none', async () => {
+        // Given a provisioning request that never got an answer
+        const {REASON, FAILURE_SOURCE} = CONST.MULTIFACTOR_AUTHENTICATION;
+        const failure = {httpStatusCode: 0, reason: REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE, message: undefined, failureSource: FAILURE_SOURCE.NO_RESPONSE};
+        jest.mocked(handleAddCardToWallet).mockRejectedValue(new WalletProvisioningError(failure));
+
+        // When the scenario catches that failure
+        const response = await AddToDigitalWallet.action(params, undefined);
+
+        // Then the wallet screen still shows, and telemetry can tell a lost connection from a refusal of the backend
+        expect(response).toMatchObject({reason: REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, failureSource: FAILURE_SOURCE.NO_RESPONSE});
+    });
+
     it.each(['401 Authentication required', '401 Unauthorized', '401 Registration required', '401 Invalid signed challenge', '400 Invalid authentication method'])(
         'keeps a rejected signed challenge (%s) as an MFA failure',
         async (message) => {
@@ -111,7 +124,7 @@ describe('AddToDigitalWallet scenario', () => {
         jest.mocked(getPlatform).mockReturnValue(platform);
 
         // When the provider invokes the scenario completion callback.
-        const result = await AddToDigitalWallet.callback(true, {httpStatusCode: 200, isCancelConfirmed: false}, params);
+        const result = await AddToDigitalWallet.callback(true, {httpStatusCode: 200, isCancelConfirmed: false, accountID: undefined}, params);
 
         // Then cards and the wallet status refresh once and only iOS retains the added-card navigation.
         expect(getPaymentMethods).toHaveBeenCalledTimes(1);
@@ -129,7 +142,7 @@ describe('AddToDigitalWallet scenario', () => {
         // When the provider completes the failed scenario.
         const result = await AddToDigitalWallet.callback(
             false,
-            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, isCancelConfirmed: false},
+            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED, isCancelConfirmed: false, accountID: undefined},
             params,
         );
 
@@ -145,7 +158,7 @@ describe('AddToDigitalWallet scenario', () => {
         // When the provider completes the canceled scenario.
         const result = await AddToDigitalWallet.callback(
             false,
-            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_CANCELED, isCancelConfirmed: false},
+            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_CANCELED, isCancelConfirmed: false, accountID: undefined},
             params,
         );
 
@@ -159,7 +172,7 @@ describe('AddToDigitalWallet scenario', () => {
         // When the provider completes the canceled scenario.
         const result = await AddToDigitalWallet.callback(
             false,
-            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED, isCancelConfirmed: false},
+            {httpStatusCode: undefined, reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED, isCancelConfirmed: false, accountID: undefined},
             params,
         );
 

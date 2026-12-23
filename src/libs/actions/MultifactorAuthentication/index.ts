@@ -4,7 +4,7 @@ import {getFraudReportFreezeOnyxData} from '@libs/actions/Card';
 import {makeRequestWithSideEffects} from '@libs/API';
 import type {DenyTransactionParams, RecordFraudFeedbackParams, RevokeMultifactorAuthenticationCredentialsParams} from '@libs/API/parameters';
 import {SIDE_EFFECT_REQUEST_COMMANDS} from '@libs/API/types';
-import {getCurrentUserEmail} from '@libs/CurrentUserStore';
+import {getCurrentUserAccountID} from '@libs/CurrentUserStore';
 import {getErrorNameAndCode} from '@libs/ErrorUtils';
 import Log from '@libs/Log';
 import type {AuthenticationChallenge, RegistrationChallenge} from '@libs/MultifactorAuthentication/shared/challengeTypes';
@@ -512,13 +512,14 @@ type LostDenyAnswer = {
 
 /**
  * Leaves the only log line of a deny whose answer was lost, once it is known how the deny ended. The logger stamps the line with
- * the session active now, so the transaction is left out when that isn't the session that sent the deny. The line is sent at once,
+ * the session active now, so the transaction is left out when that session belongs to another account. The line is sent at once,
  * because a queued one reaches Sentry under whichever session is active by then.
- * @param sessionEmail The email of the session that sent the deny.
+ * @param accountID The account the transaction belongs to.
  */
-function logLostDenyAnswer({transactionID, ...answer}: LostDenyAnswer, sessionEmail: string | null) {
+function logLostDenyAnswer({transactionID, ...answer}: LostDenyAnswer, accountID: number | undefined) {
+    const isSameAccount = accountID !== undefined && getCurrentUserAccountID() === accountID;
     try {
-        Log.info('[MFA] Deny answer lost', true, {mfa: {...answer, ...(getCurrentUserEmail() === sessionEmail && {transactionID})}});
+        Log.info('[MFA] Deny answer lost', true, {mfa: {...answer, ...(isSameAccount && {transactionID})}});
     } catch {
         // The logger is what failed, so there is nowhere to report it, and the caller must still learn how the deny ended.
     }
@@ -529,9 +530,9 @@ function logLostDenyAnswer({transactionID, ...answer}: LostDenyAnswer, sessionEm
  * more when the device is online. Only within `DENY_RESEND_WINDOW_MS` of the first one though, so no deny goes out long
  * after the user asked for it, when they may have decided again. When no answer arrives, the Review can come back while
  * the transaction is pending. The Review page denies outside the MFA flow, so the re-send lives here and not in the machine.
+ * @param accountID The account the transaction belongs to. An MFA flow passes its own, because the session can change before it denies.
  */
-async function denyTransaction({transactionID}: DenyTransactionParams) {
-    const sessionEmail = getCurrentUserEmail();
+async function denyTransaction({transactionID}: DenyTransactionParams, accountID = getCurrentUserAccountID()) {
     const resendDeadline = Date.now() + CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS;
     const firstAttempt = await sendDenyTransaction({transactionID});
     if (firstAttempt.response.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
@@ -544,7 +545,7 @@ async function denyTransaction({transactionID}: DenyTransactionParams) {
     if (reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
         forgetLocallyProcessed3DSTransactionReview(transactionID);
     }
-    logLostDenyAnswer({transactionID, isResent: canResend, hasTimedOut: firstAttempt.hasTimedOut || lastAttempt.hasTimedOut, reason}, sessionEmail);
+    logLostDenyAnswer({transactionID, isResent: canResend, hasTimedOut: firstAttempt.hasTimedOut || lastAttempt.hasTimedOut, reason}, accountID);
     return lastAttempt.response;
 }
 
@@ -552,15 +553,15 @@ async function denyTransaction({transactionID}: DenyTransactionParams) {
  * Sends a deny without making the caller wait for its answer. We use this to clean up after something unexpected
  * happened trying to authorize or deny a challenge. When the answer is lost, the Review can come back while the
  * transaction is pending.
+ * @param accountID The account the transaction belongs to. An MFA flow passes its own, because the session can change before it denies.
  */
-async function fireAndForgetDenyTransaction({transactionID}: DenyTransactionParams) {
-    const sessionEmail = getCurrentUserEmail();
+async function fireAndForgetDenyTransaction({transactionID}: DenyTransactionParams, accountID = getCurrentUserAccountID()) {
     const {response, hasTimedOut} = await sendDenyTransaction({transactionID});
     if (response.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
         return;
     }
     forgetLocallyProcessed3DSTransactionReview(transactionID);
-    logLostDenyAnswer({transactionID, isResent: false, hasTimedOut, reason: response.reason}, sessionEmail);
+    logLostDenyAnswer({transactionID, isResent: false, hasTimedOut, reason: response.reason}, accountID);
 }
 
 /** Asks the server whether the transaction still awaits fraud review. The response also refreshes the queue in Onyx */

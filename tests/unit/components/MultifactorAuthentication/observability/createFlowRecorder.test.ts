@@ -713,6 +713,18 @@ describe('createFlowRecorder', () => {
             },
         );
 
+        it.each(NETWORKS)('reports an unanswered wallet request as $failureClassification when the device was $network', async ({during, wasOnlineThroughWait, failureClassification}) => {
+            // Given the wallet is waiting for card data, and the network does this meanwhile
+            const reason = REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED;
+            const error: MFAError = {reason, httpStatusCode: 0, message: undefined, source: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NO_RESPONSE};
+
+            // When the request gets no answer
+            const outcome = await runFlow([...START_EVENTS, SIGNED_EVENT, ...during, createActorDoneEvent('executeScenarioAction', {success: false, error})]);
+
+            // Then it is judged like any other lost answer, although its reason only picks the wallet's failure screen
+            expect(outcome).toMatchObject({error: {reason}, wasOnlineThroughWait, failureClassification});
+        });
+
         it("doesn't count the time a request was held for the network as part of its wait", async () => {
             // Given a code entered offline, which the flow holds until the device is back online
             const heldRequest = [GO_OFFLINE, CODE_ENTERED_EVENT, GO_ONLINE];

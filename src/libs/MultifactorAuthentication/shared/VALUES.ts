@@ -483,6 +483,8 @@ const SHARED_VALUES = {
         WALLET_STATUS: 'walletStatus',
         /** The backend refused or didn't return the card data the wallet needs. */
         BACKEND: 'backend',
+        /** A request of the action got no answer, which the reason doesn't say when it only picks the failure screen. */
+        NO_RESPONSE: 'noResponse',
         /** The native wallet module threw. */
         NATIVE_EXCEPTION: 'nativeException',
     },

@@ -3,7 +3,7 @@ import type {MultifactorAuthenticationScenario, MultifactorAuthenticationScenari
 
 import Log from '@libs/Log';
 import type {MFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
-import type {AuthTypeName, MultifactorAuthenticationReason} from '@libs/MultifactorAuthentication/shared/types';
+import type {AuthTypeName} from '@libs/MultifactorAuthentication/shared/types';
 
 import CONST from '@src/CONST';
 
@@ -13,11 +13,7 @@ import * as Sentry from '@sentry/react-native';
 
 import type {FlowStep, RecoveryCause} from './flowTransition';
 
-/** The reasons a flow ends with when an answer never came. */
-const LOST_ANSWER_REASONS = new Set<MultifactorAuthenticationReason>([
-    CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE,
-    CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNCONFIRMED,
-]);
+import {isNoResponse} from './flowTransition';
 
 type FailureClassification = 'routine' | 'alternative_outcome' | 'anomalous' | 'unclassified';
 
@@ -84,7 +80,8 @@ function classifyFailure({exit, error, wasOnlineThroughWait}: MFAFlowOutcome): F
     }
     // An answer lost while the device was offline is the user's connection, not a bug. Missing data doesn't count as offline, so a
     // mistake in tracking the wait shows up as an issue instead of hiding one.
-    if (LOST_ANSWER_REASONS.has(error.reason) && wasOnlineThroughWait === false) {
+    const isAnswerLost = isNoResponse(error) || error.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNCONFIRMED;
+    if (isAnswerLost && wasOnlineThroughWait === false) {
         return 'routine';
     }
     if (CONST.MULTIFACTOR_AUTHENTICATION.ROUTINE_FAILURES.has(error.reason)) {
