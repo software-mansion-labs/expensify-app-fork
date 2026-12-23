@@ -17,8 +17,8 @@ import {alertUser} from './actions/UpdateRequired';
 import {READ_COMMANDS, SIDE_EFFECT_REQUEST_COMMANDS, WRITE_COMMANDS} from './API/types';
 import {getCommandURL} from './ApiUtils';
 import HttpsError from './Errors/HttpsError';
-import getJWTAuthorizationHeader from './Network/getJWTAuthorizationHeader';
 import {setLoadTestParameters} from './Network/LoadTestState';
+import sendWithAuthorization from './Network/sendWithAuthorization';
 import {hasOwnKey} from './ObjectUtils';
 import preparePrefetchRequest from './Prefetch/preparePrefetchRequest';
 import registerPrefetchOnAppStart from './Prefetch/registerPrefetchOnAppStart';
@@ -90,7 +90,7 @@ type AttemptOptions = {
     prefetchKey?: string;
     prefetchHeaders?: Record<string, string>;
 
-    /** The JWT Authorization header, sent alongside the prefetch headers */
+    /** The Cloudflare Access bearer on the QA server, otherwise the JWT one. Sent alongside the prefetch headers */
     authorizationHeaders?: Record<string, string>;
 
     /** Credentials mode for fetch, switched to 'include' on BeginSignIn after clearing a Cloudflare challenge */
@@ -362,8 +362,10 @@ function xhr<TKey extends OnyxKey>(
             ? ((hasOwnKey(ABORT_COMMANDS, command) ? abortControllerMap.get(command) : undefined) ?? abortControllerMap.get(ABORT_COMMANDS.All))
             : undefined;
 
-        // The header carries the same token as the authToken parameter, which callers can override (e.g. for LogOut or 2FA)
-        return processHTTPRequest(url, type, formData, abortSignalController?.signal, false, getJWTAuthorizationHeader(url, data.authToken));
+        // A JWT header carries the same token as the authToken parameter, which callers can override (e.g. for LogOut or 2FA)
+        return sendWithAuthorization(url, data.authToken, ({authorizationHeaders, shouldSkipPrefetch}) =>
+            processHTTPRequest(url, type, formData, abortSignalController?.signal, shouldSkipPrefetch, authorizationHeaders),
+        );
     });
 }
 

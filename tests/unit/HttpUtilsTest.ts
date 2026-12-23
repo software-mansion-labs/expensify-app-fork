@@ -11,6 +11,7 @@ import waitForBatchedUpdates from '../utils/waitForBatchedUpdates';
 
 const mockAlertUser = jest.fn<void, []>();
 const mockGetQAAccessToken = jest.fn<string | null, [string]>(() => null);
+const mockGetQAAuthorizationHeaders = jest.fn<Promise<Record<string, string> | undefined>, [string]>(() => Promise.resolve(undefined));
 let mockPrepareRequestPayloadModule = '@libs/prepareRequestPayload/index.native.ts';
 const mockPreparePrefetchRequest = jest.fn(() => ({prefetchKey: undefined as string | undefined, prefetchHeaders: undefined as Record<string, string> | undefined}));
 const mockGetRequestCredentials = jest.fn<RequestCredentials, [string | undefined]>(() => 'omit');
@@ -32,6 +33,10 @@ jest.mock('@libs/CloudflareAccess/getQAAccessToken', () => ({
     __esModule: true,
     default: (url: string) => mockGetQAAccessToken(url),
 }));
+jest.mock('@libs/CloudflareAccess/getQAAuthorizationHeaders', () => ({
+    __esModule: true,
+    default: (url: string) => mockGetQAAuthorizationHeaders(url),
+}));
 // Jest resolves the native files, so this switches to the web payload to cover both platforms
 jest.mock('@libs/prepareRequestPayload', () => ({
     __esModule: true,
@@ -42,6 +47,8 @@ const RECONNECT_APP_PREFETCH_KEY = `${WRITE_COMMANDS.RECONNECT_APP}:1`;
 const JWT_AUTH_TOKEN = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiIxIn0.c2Vzc2lvbg';
 const OVERRIDE_JWT_AUTH_TOKEN = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiIyIn0.b3ZlcnJpZGU';
 const HEX_AUTH_TOKEN = '0123456789ABCDEF0123456789ABCDEF';
+const CLOUDFLARE_ACCESS_TOKEN = 'cloudflare-access-token';
+const CLOUDFLARE_AUTHORIZATION_HEADERS = {Authorization: `Bearer ${CLOUDFLARE_ACCESS_TOKEN}`};
 
 type SentRequest = {headers: HeadersInit | undefined; body: BodyInit | null | undefined};
 
@@ -91,8 +98,9 @@ beforeAll(() => {
 afterEach(() => {
     jest.restoreAllMocks();
     mockAlertUser.mockClear();
-    mockPreparePrefetchRequest.mockClear();
-    mockGetQAAccessToken.mockClear();
+    mockPreparePrefetchRequest.mockReset().mockReturnValue({prefetchKey: undefined, prefetchHeaders: undefined});
+    mockGetQAAccessToken.mockReset().mockReturnValue(null);
+    mockGetQAAuthorizationHeaders.mockReset().mockResolvedValue(undefined);
     mockGetRequestCredentials.mockReset().mockReturnValue('omit');
     mockRequestCloudflareChallengeResolution.mockReset().mockResolvedValue(undefined);
     mockPrepareRequestPayloadModule = '@libs/prepareRequestPayload/index.native.ts';
@@ -222,19 +230,84 @@ describe('HttpUtils', () => {
             expect(getSentAuthToken(sentRequests.at(0)?.body)).toBe(OVERRIDE_JWT_AUTH_TOKEN);
         });
 
-        it('keeps a JWT in the body when the request carries the QA server Cloudflare Access bearer', async () => {
+        it('sends the Cloudflare Access bearer in the header and keeps a JWT in the body on a QA request', async () => {
             // Given an active Cloudflare Access session for the QA server, whose bearer takes the Authorization header
-            mockGetQAAccessToken.mockReturnValueOnce('cloudflare-access-token');
+            mockGetQAAccessToken.mockReturnValue(CLOUDFLARE_ACCESS_TOKEN);
+            mockGetQAAuthorizationHeaders.mockResolvedValue(CLOUDFLARE_AUTHORIZATION_HEADERS);
             const sentRequests: SentRequest[] = [];
             mockSuccessfulFetch(sentRequests);
 
             // When a request is sent with a JWT
             await HttpUtils.xhr(WRITE_COMMANDS.ADD_COMMENT, {authToken: JWT_AUTH_TOKEN});
 
-            // Then the Expensify header is left out so it can't replace the Access bearer, and the body authenticates the request
-            expect(sentRequests.at(0)?.headers).toBeUndefined();
+            // Then Cloudflare gets its bearer in the header, and the body authenticates the request with Expensify.
+            // Catches the JWT header replacing the Access bearer, or the request reaching QA without the bearer
+            expect(sentRequests.at(0)?.headers).toEqual(CLOUDFLARE_AUTHORIZATION_HEADERS);
             expect(getSentAuthToken(sentRequests.at(0)?.body)).toBe(JWT_AUTH_TOKEN);
         });
+    });
+
+    it('asks for the Cloudflare Access headers of the URL the request is sent to', async () => {
+        // Given a request whose URL decides whether it goes to the QA server
+        const sentURLs: string[] = [];
+        global.fetch = jest.fn().mockImplementation((url: string) => {
+            sentURLs.push(url);
+            return Promise.resolve({ok: true, status: 200, headers: {get: () => null}, json: () => Promise.resolve({jsonCode: CONST.JSON_CODE.SUCCESS})});
+        });
+
+        // When the request is sent
+        await HttpUtils.xhr(WRITE_COMMANDS.ADD_COMMENT, {authToken: JWT_AUTH_TOKEN});
+
+        // Then the QA check gets the full request URL, once.
+        // Catches passing the command name or the API root, which would never match the QA origin and send QA requests without a bearer
+        expect(mockGetQAAuthorizationHeaders).toHaveBeenCalledTimes(1);
+        expect(mockGetQAAuthorizationHeaders).toHaveBeenCalledWith(sentURLs.at(0));
+    });
+
+    it('does not register a prefetch template for a request carrying the Cloudflare Access bearer', async () => {
+        // Given ReconnectApp, which the app prefetches, sent to the QA server with an active Cloudflare Access session
+        mockGetQAAccessToken.mockReturnValue(CLOUDFLARE_ACCESS_TOKEN);
+        mockGetQAAuthorizationHeaders.mockResolvedValue(CLOUDFLARE_AUTHORIZATION_HEADERS);
+        mockPreparePrefetchRequest.mockReturnValue({prefetchKey: RECONNECT_APP_PREFETCH_KEY, prefetchHeaders: {prefetchKey: RECONNECT_APP_PREFETCH_KEY}});
+        const sentRequests: SentRequest[] = [];
+        mockSuccessfulFetch(sentRequests);
+
+        // When ReconnectApp is sent
+        await HttpUtils.xhr(WRITE_COMMANDS.RECONNECT_APP, {authToken: JWT_AUTH_TOKEN});
+
+        // Then the prefetch is skipped and the request carries only the bearer.
+        // Catches a nitro-fetch template saving the short-lived token and replaying it, expired, at the next app start
+        expect(mockPreparePrefetchRequest).not.toHaveBeenCalled();
+        expect(sentRequests.at(0)?.headers).toEqual(CLOUDFLARE_AUTHORIZATION_HEADERS);
+    });
+
+    it('keeps the prefetch and the JWT header on a request without the Cloudflare Access bearer', async () => {
+        // Given ReconnectApp, which the app prefetches, sent to a server other than QA (or QA with no Cloudflare session)
+        mockPreparePrefetchRequest.mockReturnValue({prefetchKey: RECONNECT_APP_PREFETCH_KEY, prefetchHeaders: {prefetchKey: RECONNECT_APP_PREFETCH_KEY}});
+        const sentRequests: SentRequest[] = [];
+        mockSuccessfulFetch(sentRequests);
+
+        // When ReconnectApp is sent with a JWT
+        await HttpUtils.xhr(WRITE_COMMANDS.RECONNECT_APP, {authToken: JWT_AUTH_TOKEN});
+
+        // Then it is prefetched and carries the JWT header as before.
+        // Catches skipping the prefetch for every request, which would slow down every app start
+        expect(mockPreparePrefetchRequest).toHaveBeenCalledTimes(1);
+        expect(sentRequests.at(0)?.headers).toEqual({Authorization: `Bearer ${JWT_AUTH_TOKEN}`, prefetchKey: RECONNECT_APP_PREFETCH_KEY});
+    });
+
+    it('fails without sending when the Cloudflare Access renewal before sending fails', async () => {
+        // Given the access token is near expiry and its renewal fails on the network
+        const transientError = new TypeError('Failed to fetch');
+        mockGetQAAuthorizationHeaders.mockRejectedValue(transientError);
+        const sentRequests: SentRequest[] = [];
+        mockSuccessfulFetch(sentRequests);
+
+        // When a request is sent
+        // Then it rejects like any network failure, so the queue retries it later, and nothing is sent.
+        // Catches sending the request with an expired bearer (or none) after the renewal failed
+        await expect(HttpUtils.xhr(WRITE_COMMANDS.ADD_COMMENT, {authToken: JWT_AUTH_TOKEN})).rejects.toBe(transientError);
+        expect(sentRequests).toHaveLength(0);
     });
 
     it('keeps the Authorization header when it retries a prefetched 426', async () => {

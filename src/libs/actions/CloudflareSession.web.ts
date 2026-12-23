@@ -100,6 +100,14 @@ function getCloudflareCodeExchangeError(): string | undefined {
 /** `refreshed` carries the renewed pair, which may not have been saved, so the request that asked for it can still go out with it */
 type CloudflareRefreshResult = {status: 'refreshed'; session: CloudflareSession} | {status: 'skipped-newer-token'} | {status: 'reauth-required'};
 
+/**
+ * The access token to send after a refresh. A renewed pair may not be in storage, so it comes from the result. Otherwise
+ * storage holds the token another tab renewed, or no session at all once the refresh was refused.
+ */
+function getAccessTokenAfterRefresh(refreshResult: CloudflareRefreshResult): string | undefined {
+    return refreshResult.status === 'refreshed' ? refreshResult.session.accessToken : readCloudflareSession()?.accessToken;
+}
+
 let refreshPromise: Promise<CloudflareRefreshResult> | null = null;
 
 /**
@@ -178,6 +186,7 @@ export {
     redirectToCloudflareSignIn,
     clearCloudflareSession,
     exchangeCodeForCloudflareSession,
+    getAccessTokenAfterRefresh,
     getCloudflareCodeExchangeError,
     getPendingCloudflareCodeExchange,
     isSessionNearExpiry,

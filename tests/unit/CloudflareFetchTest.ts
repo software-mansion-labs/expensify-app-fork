@@ -6,6 +6,7 @@ import type * as ConfigModule from '@libs/CloudflareAccess/Config';
 import {isQAServerRequest} from '@libs/CloudflareAccess/Config';
 import fetchWithQAAuth, {CF_REAUTH_REQUIRED} from '@libs/CloudflareAccess/fetchWithQAAuth.web';
 
+import type * as SessionModule from '@userActions/CloudflareSession';
 import {refreshCloudflareSession} from '@userActions/CloudflareSession';
 import {readCloudflareSession} from '@userActions/CloudflareSessionStorage';
 
@@ -18,6 +19,8 @@ jest.mock('@userActions/CloudflareSessionStorage', () => ({
 // the `.web` path would leave it with the unmocked native module
 jest.mock('@userActions/CloudflareSession', () => ({
     __esModule: true,
+    // The real one, so the retry reads the mocked storage as the app would
+    getAccessTokenAfterRefresh: jest.requireActual<typeof SessionModule>('@userActions/CloudflareSession').getAccessTokenAfterRefresh,
     refreshCloudflareSession: jest.fn(),
 }));
 
