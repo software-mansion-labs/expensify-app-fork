@@ -19,10 +19,10 @@ import {toObserver} from 'xstate';
  */
 function useInspectedMachine<TMachine extends AnyStateMachine>(machine: TMachine, options?: ActorOptions<TMachine>): ReturnType<typeof useMachine<TMachine>>;
 function useInspectedMachine(machine: AnyStateMachine, options?: ActorOptions<AnyStateMachine>): ReturnType<typeof useMachine<AnyStateMachine>> {
-    const inspectors = [options?.inspect, xstateInspector.inspect].filter((inspector) => inspector !== undefined);
+    const inspectors = [options?.inspect, xstateInspector.inspect].filter((inspector) => inspector !== undefined).map((inspector) => toObserver(inspector));
     const notifyInspectors = (event: InspectionEvent) => {
         for (const inspector of inspectors) {
-            toObserver(inspector).next?.(event);
+            inspector.next?.(event);
         }
     };
     // XState builds inspection events only for an actor that has an inspector, so none is passed when there is nobody to notify.

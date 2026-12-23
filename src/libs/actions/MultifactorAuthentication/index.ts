@@ -4,6 +4,7 @@ import {getFraudReportFreezeOnyxData} from '@libs/actions/Card';
 import {makeRequestWithSideEffects} from '@libs/API';
 import type {DenyTransactionParams, RecordFraudFeedbackParams, RevokeMultifactorAuthenticationCredentialsParams} from '@libs/API/parameters';
 import {SIDE_EFFECT_REQUEST_COMMANDS} from '@libs/API/types';
+import {getCurrentUserEmail} from '@libs/CurrentUserStore';
 import {getErrorNameAndCode} from '@libs/ErrorUtils';
 import Log from '@libs/Log';
 import type {AuthenticationChallenge, RegistrationChallenge} from '@libs/MultifactorAuthentication/shared/challengeTypes';
@@ -20,6 +21,11 @@ import type {OnyxEntry, OnyxUpdate} from 'react-native-onyx';
 // These functions use makeRequestWithSideEffects because challenge data must be returned immediately
 // for security and timing requirements (see detailed explanation below)
 import Onyx from 'react-native-onyx';
+
+/** Logs an exception a request threw by its name and code only, because its message can hold user data. */
+function logRequestException(message: string, error: unknown) {
+    Log.hmmm(message, {mfa: getErrorNameAndCode(error)});
+}
 
 /**
  * These subscriptions keep ONYXKEYS.LOCALLY_PROCESSED_3DS_TRANSACTION_REVIEWS tidy as values within it are no longer needed
@@ -95,7 +101,7 @@ async function registerAuthenticationKey({keyInfo}: MultifactorAuthenticationSce
 
         return parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REGISTER_AUTHENTICATION_KEY);
     } catch (error) {
-        Log.hmmm('[MFA] Failed to register an authentication key', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to register an authentication key', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REGISTER_AUTHENTICATION_KEY, undefined);
     }
 }
@@ -177,7 +183,7 @@ async function requestRegistrationChallenge(validateCode: string): Promise<Regis
             publicKeys,
         };
     } catch (error) {
-        Log.hmmm('[MFA] Failed to request a registration challenge', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to request a registration challenge', error);
         return {
             ...parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REQUEST_AUTHENTICATION_CHALLENGE, undefined),
             challenge: undefined,
@@ -215,7 +221,7 @@ async function requestAuthorizationChallenge(): Promise<AuthenticationChallengeR
             publicKeys,
         };
     } catch (error) {
-        Log.hmmm('[MFA] Failed to request an authorization challenge', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to request an authorization challenge', error);
         return {
             ...parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REQUEST_AUTHENTICATION_CHALLENGE, undefined),
             challenge: undefined,
@@ -234,7 +240,7 @@ async function troubleshootMultifactorAuthentication({signedChallenge, authentic
 
         return parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.TROUBLESHOOT_MULTIFACTOR_AUTHENTICATION);
     } catch (error) {
-        Log.hmmm('[MFA] Failed to troubleshoot multifactor authentication', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to troubleshoot multifactor authentication', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.TROUBLESHOOT_MULTIFACTOR_AUTHENTICATION, undefined);
     }
 }
@@ -244,7 +250,7 @@ async function revokeMultifactorAuthenticationCredentials(params: RevokeMultifac
         const response = await makeRequestWithSideEffects(SIDE_EFFECT_REQUEST_COMMANDS.REVOKE_MULTIFACTOR_AUTHENTICATION_CREDENTIALS, params ?? {}, {});
         return parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REVOKE_MULTIFACTOR_AUTHENTICATION_SETUP);
     } catch (error) {
-        Log.hmmm('[MFA] Failed to revoke multifactor authentication credentials', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to revoke multifactor authentication credentials', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REVOKE_MULTIFACTOR_AUTHENTICATION_SETUP, undefined);
     }
 }
@@ -281,7 +287,7 @@ async function setPersonalDetailsAndShipExpensifyCardsWithPIN(params: Multifacto
 
         return parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.SET_PERSONAL_DETAILS_AND_SHIP_EXPENSIFY_CARDS_WITH_PIN);
     } catch (error) {
-        Log.hmmm('[MFA] Failed to set personal details and ship card with PIN', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to set personal details and ship card with PIN', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.SET_PERSONAL_DETAILS_AND_SHIP_EXPENSIFY_CARDS_WITH_PIN, undefined);
     }
 }
@@ -297,7 +303,7 @@ async function revealPINForCard({cardID, signedChallenge, authenticationMethod}:
             body: {pin: String(pin ?? '')},
         };
     } catch (error) {
-        Log.hmmm('[MFA] Failed to reveal PIN for card', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to reveal PIN for card', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REVEAL_CARD_PIN, undefined);
     }
 }
@@ -312,7 +318,7 @@ async function changePINForCard({cardID, pin, signedChallenge, authenticationMet
 
         return parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CHANGE_CARD_PIN);
     } catch (error) {
-        Log.hmmm('[MFA] Failed to change PIN for card', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to change PIN for card', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CHANGE_CARD_PIN, undefined);
     }
 }
@@ -362,7 +368,7 @@ async function setPersonalDetailsAndRevealExpensifyCardWithSCA(params: Multifact
             },
         };
     } catch (error) {
-        Log.hmmm('[MFA] Failed to set personal details and reveal card details for card', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to set personal details and reveal card details for card', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.SET_PERSONAL_DETAILS_AND_REVEAL_EXPENSIFY_CARD, undefined);
     }
 }
@@ -393,7 +399,7 @@ async function authorizeTransaction({transactionID, signedChallenge, authenticat
 
         return parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.APPROVE_TRANSACTION);
     } catch (error) {
-        Log.hmmm('[MFA] Failed to authorize transaction', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to authorize transaction', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.APPROVE_TRANSACTION, undefined);
     }
 }
@@ -418,7 +424,7 @@ async function requestDenyTransaction({transactionID}: DenyTransactionParams) {
 
         return parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.DENY_TRANSACTION);
     } catch (error) {
-        Log.hmmm('[MFA] Failed to deny transaction', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to deny transaction', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.DENY_TRANSACTION, undefined);
     }
 }
@@ -504,9 +510,18 @@ type LostDenyAnswer = {
     reason: MultifactorAuthenticationReason | undefined;
 };
 
-/** Leaves the only log line of a deny whose answer was lost, once it is known how the deny ended. */
-function logLostDenyAnswer(answer: LostDenyAnswer) {
-    Log.info('[MFA] Deny answer lost', false, {mfa: answer});
+/**
+ * Leaves the only log line of a deny whose answer was lost, once it is known how the deny ended. The logger stamps the line with
+ * the session active now, so the transaction is left out when that isn't the session that sent the deny. The line is sent at once,
+ * because a queued one reaches Sentry under whichever session is active by then.
+ * @param sessionEmail The email of the session that sent the deny.
+ */
+function logLostDenyAnswer({transactionID, ...answer}: LostDenyAnswer, sessionEmail: string | null) {
+    try {
+        Log.info('[MFA] Deny answer lost', true, {mfa: {...answer, ...(getCurrentUserEmail() === sessionEmail && {transactionID})}});
+    } catch {
+        // The logger is what failed, so there is nowhere to report it, and the caller must still learn how the deny ended.
+    }
 }
 
 /**
@@ -516,6 +531,7 @@ function logLostDenyAnswer(answer: LostDenyAnswer) {
  * the transaction is pending. The Review page denies outside the MFA flow, so the re-send lives here and not in the machine.
  */
 async function denyTransaction({transactionID}: DenyTransactionParams) {
+    const sessionEmail = getCurrentUserEmail();
     const resendDeadline = Date.now() + CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS;
     const firstAttempt = await sendDenyTransaction({transactionID});
     if (firstAttempt.response.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
@@ -528,7 +544,7 @@ async function denyTransaction({transactionID}: DenyTransactionParams) {
     if (reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
         forgetLocallyProcessed3DSTransactionReview(transactionID);
     }
-    logLostDenyAnswer({transactionID, isResent: canResend, hasTimedOut: firstAttempt.hasTimedOut || lastAttempt.hasTimedOut, reason});
+    logLostDenyAnswer({transactionID, isResent: canResend, hasTimedOut: firstAttempt.hasTimedOut || lastAttempt.hasTimedOut, reason}, sessionEmail);
     return lastAttempt.response;
 }
 
@@ -538,12 +554,13 @@ async function denyTransaction({transactionID}: DenyTransactionParams) {
  * transaction is pending.
  */
 async function fireAndForgetDenyTransaction({transactionID}: DenyTransactionParams) {
+    const sessionEmail = getCurrentUserEmail();
     const {response, hasTimedOut} = await sendDenyTransaction({transactionID});
     if (response.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
         return;
     }
     forgetLocallyProcessed3DSTransactionReview(transactionID);
-    logLostDenyAnswer({transactionID, isResent: false, hasTimedOut, reason: response.reason});
+    logLostDenyAnswer({transactionID, isResent: false, hasTimedOut, reason: response.reason}, sessionEmail);
 }
 
 /** Asks the server whether the transaction still awaits fraud review. The response also refreshes the queue in Onyx */
@@ -576,7 +593,7 @@ async function confirmRecognizedTransaction({
 
         return parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CONFIRM_RECOGNIZED_TRANSACTION);
     } catch (error) {
-        Log.hmmm('[MFA] Failed to confirm recognized transaction', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to confirm recognized transaction', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CONFIRM_RECOGNIZED_TRANSACTION, undefined);
     }
 }
@@ -600,7 +617,7 @@ async function reportFraudulentTransaction({transactionID, card}: ReportFraudule
 
         return parseMFAResponse(response, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REPORT_FRAUDULENT_TRANSACTION);
     } catch (error) {
-        Log.hmmm('[MFA] Failed to report fraudulent transaction', {mfa: getErrorNameAndCode(error)});
+        logRequestException('[MFA] Failed to report fraudulent transaction', error);
         return parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.REPORT_FRAUDULENT_TRANSACTION, undefined);
     }
 }

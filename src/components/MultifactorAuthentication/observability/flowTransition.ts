@@ -48,8 +48,7 @@ type StepResult = {
 };
 
 type FlowTransition = {
-    /** Type of the event, without the state path XState puts in a timer's name. */
-    eventName: string;
+    eventType: MfaMachineEvent['type'];
     from: FlowPosition;
     to: FlowPosition;
 
@@ -75,7 +74,7 @@ function getInnermostStep(value: StateValue | undefined): FlowStep | undefined {
     return isFlowStep(value) ? value : undefined;
 }
 
-function getPosition({value}: MfaSnapshot, previous: FlowPosition): FlowPosition {
+function getPosition({value}: MfaSnapshot, previous: FlowPosition, isOfflineAtStart: boolean | undefined): FlowPosition {
     if (typeof value === 'string') {
         // The network isn't tracked once the modal starts closing, so the last known status stays.
         return {step: value, isCancelConfirmVisible: false, isOffline: previous.isOffline};
@@ -84,7 +83,7 @@ function getPosition({value}: MfaSnapshot, previous: FlowPosition): FlowPosition
     return {
         step: getInnermostStep(flow) ?? previous.step,
         isCancelConfirmVisible: cancelConfirm === MFA_STATE.CANCEL_CONFIRM_VISIBLE,
-        isOffline: network === MFA_STATE.OFFLINE,
+        isOffline: isOfflineAtStart ?? network === MFA_STATE.OFFLINE,
     };
 }
 
@@ -108,14 +107,17 @@ function getStepResult(event: MfaMachineEvent): StepResult | undefined {
 }
 
 /** XState names a timer's event after the delay and the state's full path. The path repeats the step the flow left, so it is cut. */
-function getEventName({type}: MfaMachineEvent): string {
+function getEventName(type: MfaMachineEvent['type']): string {
     return type.startsWith('xstate.after.') ? type.split('.').slice(0, 3).join('.') : type;
 }
 
-function getFlowTransition(event: MfaMachineEvent, snapshot: MfaSnapshot, from: FlowPosition): FlowTransition {
-    const to = getPosition(snapshot, from);
-    return {eventName: getEventName(event), from, to, result: getStepResult(event), isNetworkDependent: snapshot.hasTag('waitingForNetwork') || AWAITED_ACTORS.has(to.step)};
+/**
+ * @param isOfflineAtStart The network status for the event that starts the flow, when the snapshot doesn't have it yet. Undefined for every other event.
+ */
+function getFlowTransition(event: MfaMachineEvent, snapshot: MfaSnapshot, from: FlowPosition, isOfflineAtStart: boolean | undefined): FlowTransition {
+    const to = getPosition(snapshot, from, isOfflineAtStart);
+    return {eventType: event.type, from, to, result: getStepResult(event), isNetworkDependent: snapshot.hasTag('waitingForNetwork') || AWAITED_ACTORS.has(to.step)};
 }
 
-export {AWAITED_ACTORS, getFlowTransition, INITIAL_POSITION};
+export {AWAITED_ACTORS, getEventName, getFlowTransition, INITIAL_POSITION};
 export type {FlowPosition, FlowStep, FlowTransition, RecoveryCause};

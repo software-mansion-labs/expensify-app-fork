@@ -43,7 +43,7 @@ type MFAFlowOutcome = {
     recoveryAttempts: number;
     recoveredFrom: RecoveryCause | undefined;
 
-    /** How many times a lost authorization challenge was requested again automatically. */
+    /** Automatic requests for a new authorization challenge after its answer was lost. */
     challengeRetries: number;
 
     /** Automatic re-sends of the scenario action after its answer was lost. */
@@ -146,7 +146,8 @@ function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
     };
 
     if (isSuccessful || failureClassification === 'routine' || failureClassification === 'alternative_outcome') {
-        Log.info(`[MFA] ${eventMessage}`, false, {mfa: extra});
+        // Sent at once, because a queued line reaches Sentry under whichever session is active by then.
+        Log.info(`[MFA] ${eventMessage}`, true, {mfa: extra});
         return;
     }
 

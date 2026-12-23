@@ -150,10 +150,14 @@ describe('MFA flow telemetry invariants', () => {
         for (const actor of actors) {
             actor.stop();
         }
+        // A stopped flow reports its outcome only after another read of the registration state.
+        await waitForBatchedUpdates();
 
         // Then outcomes were reported and every secret was in play, since otherwise finding none would prove nothing
         expect(sentSecrets).toEqual(new Set(Object.values(SECRET)));
-        expect(mockLog.info).toHaveBeenCalledWith('[MFA] MFA Flow Success', false, expect.anything());
+        expect(mockLog.info).toHaveBeenCalledWith('[MFA] Flow started', true, expect.anything());
+        expect(mockLog.info).toHaveBeenCalledWith('[MFA] MFA Flow Success', true, expect.anything());
+        expect(mockLog.info).toHaveBeenCalledWith(`[MFA] MFA Flow Error: ${CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.STOPPED}`, true, expect.anything());
         expect(mockCaptureMessage).toHaveBeenCalled();
         expect(mockAddBreadcrumb).toHaveBeenCalled();
 

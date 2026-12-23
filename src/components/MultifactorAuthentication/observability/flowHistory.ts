@@ -26,9 +26,17 @@ type PendingRequest = {
     wasOnline: boolean;
 };
 
-type ResendCounter = 'resendsAfterNoResponse' | 'resendsAfterTimeout';
+/** Requests the flow sends again by itself, counted by what is sent and why. */
+type AutomaticRetryCounter = 'challengeRetries' | 'resendsAfterNoResponse' | 'resendsAfterTimeout';
 
-type FlowHistory = Record<ResendCounter, number> & {
+/** The step each retried request goes out in. */
+const RETRY_STEPS: Record<AutomaticRetryCounter, FlowStep> = {
+    challengeRetries: MFA_STATE.SIGNING_CHALLENGE,
+    resendsAfterNoResponse: MFA_STATE.AWAITING_RESULT,
+    resendsAfterTimeout: MFA_STATE.AWAITING_RESULT,
+};
+
+type FlowHistory = Record<AutomaticRetryCounter, number> & {
     startedAt: number;
 
     /** Where the flow was after the previous event. */
@@ -39,8 +47,8 @@ type FlowHistory = Record<ResendCounter, number> & {
     recoveredFrom: RecoveryCause | undefined;
     userRetries: number;
 
-    /** The counter of a re-send that hasn't gone out yet. It is counted once its request goes out, since the user can leave while it waits for the network. */
-    pendingResend: ResendCounter | undefined;
+    /** The counter of a retry that hasn't gone out yet. It is counted once its request goes out, since the user can leave while it waits for the network. */
+    pendingRetry: AutomaticRetryCounter | undefined;
 
     /** Whether the user confirmed a cancel. The machine marks only a cancel it runs, and offline it ends the flow without running one. */
     isCancelConfirmed: boolean;
@@ -64,9 +72,10 @@ function createFlowHistory(): FlowHistory {
         isRegistrationComplete: false,
         recoveredFrom: undefined,
         userRetries: 0,
+        challengeRetries: 0,
         resendsAfterNoResponse: 0,
         resendsAfterTimeout: 0,
-        pendingResend: undefined,
+        pendingRetry: undefined,
         isCancelConfirmed: false,
         cancelledInStep: undefined,
         pendingRequest: undefined,
@@ -86,15 +95,18 @@ function getRecoveredFrom(history: FlowHistory, {from, result}: FlowTransition, 
     return {reason: result.reason, step: from.step === MFA_STATE.AWAITING_RESULT ? MFA_STATE.EXECUTING_SCENARIO_ACTION : from.step};
 }
 
-/** Returns only the re-send fields this transition changes. */
-function getResendChanges(history: FlowHistory, {from, to, result}: FlowTransition): Partial<Pick<FlowHistory, ResendCounter | 'pendingResend'>> {
-    const {pendingResend} = history;
+/** Returns only the fields of automatic retries this transition changes. */
+function getRetryChanges(history: FlowHistory, {from, to, result}: FlowTransition): Partial<Pick<FlowHistory, AutomaticRetryCounter | 'pendingRetry'>> {
+    const {pendingRetry} = history;
+    if (to.step === MFA_STATE.AWAITING_CHALLENGE_RETRY && from.step === MFA_STATE.SIGNING_CHALLENGE) {
+        return {pendingRetry: 'challengeRetries'};
+    }
     if (to.step === MFA_STATE.AWAITING_RESEND && from.step === MFA_STATE.AWAITING_RESULT) {
         // Without a result the request was given up on, because it took too long.
-        return {pendingResend: result ? 'resendsAfterNoResponse' : 'resendsAfterTimeout'};
+        return {pendingRetry: result ? 'resendsAfterNoResponse' : 'resendsAfterTimeout'};
     }
-    if (to.step === MFA_STATE.AWAITING_RESULT && pendingResend) {
-        return {pendingResend: undefined, [pendingResend]: history[pendingResend] + 1};
+    if (pendingRetry && to.step === RETRY_STEPS[pendingRetry]) {
+        return {pendingRetry: undefined, [pendingRetry]: history[pendingRetry] + 1};
     }
     return {};
 }
@@ -128,7 +140,7 @@ function isAnswerLost(request: PendingRequest, {result}: FlowTransition): boolea
 
 /** Returns the history after one more transition. `recoveryAttempts` comes from the machine, which limits them. */
 function addToHistory(history: FlowHistory, transition: FlowTransition, recoveryAttempts: number): FlowHistory {
-    const {eventName, from, to, result} = transition;
+    const {eventType, from, to, result} = transition;
     const pendingRequest = getPendingRequest(history, transition);
     const endedRequest = history.pendingRequest?.actorId === pendingRequest?.actorId ? undefined : history.pendingRequest;
     const endedAction = isScenarioAction(endedRequest) ? endedRequest : undefined;
@@ -137,13 +149,13 @@ function addToHistory(history: FlowHistory, transition: FlowTransition, recovery
 
     return {
         ...history,
-        ...getResendChanges(history, transition),
+        ...getRetryChanges(history, transition),
         position: to,
         isRegistrationComplete: history.isRegistrationComplete || (result?.actorId === 'registerCredential' && !result.hasFailed),
         recoveredFrom: getRecoveredFrom(history, transition, recoveryAttempts),
         // The machine ignores these two events when its guards refuse them, so they count only when they moved the flow.
-        userRetries: history.userRetries + (eventName === 'RETRY_WITH_NEW_CHALLENGE' && hasMoved ? 1 : 0),
-        isCancelConfirmed: history.isCancelConfirmed || (eventName === 'CONFIRM_CANCEL' && hasMoved),
+        userRetries: history.userRetries + (eventType === 'RETRY_WITH_NEW_CHALLENGE' && hasMoved ? 1 : 0),
+        isCancelConfirmed: history.isCancelConfirmed || (eventType === 'CONFIRM_CANCEL' && hasMoved),
         cancelledInStep: CANCEL_STEPS.has(to.step) && !CANCEL_STEPS.has(from.step) ? from.step : history.cancelledInStep,
         pendingRequest,
         scenarioActionDurationMs: endedAction ? Date.now() - endedAction.startedAt : history.scenarioActionDurationMs,
@@ -163,7 +175,15 @@ function getWasOnlineThroughWait({wasOnlineThroughLostWait, wasOnlineThroughLost
 /** The fields of the outcome that come from the history. */
 type HistorySummary = Pick<
     MFAFlowOutcome,
-    'isRegistrationComplete' | 'recoveredFrom' | 'userRetries' | ResendCounter | 'isCancelConfirmed' | 'endedInStep' | 'scenarioActionDurationMs' | 'flowDurationMs' | 'wasOnlineThroughWait'
+    | 'isRegistrationComplete'
+    | 'recoveredFrom'
+    | 'userRetries'
+    | AutomaticRetryCounter
+    | 'isCancelConfirmed'
+    | 'endedInStep'
+    | 'scenarioActionDurationMs'
+    | 'flowDurationMs'
+    | 'wasOnlineThroughWait'
 >;
 
 /**
@@ -177,6 +197,7 @@ function summarizeHistory(history: FlowHistory, lastStep: FlowStep, reason: Mult
         isRegistrationComplete,
         recoveredFrom,
         userRetries,
+        challengeRetries,
         resendsAfterNoResponse,
         resendsAfterTimeout,
         isCancelConfirmed,
@@ -189,11 +210,12 @@ function summarizeHistory(history: FlowHistory, lastStep: FlowStep, reason: Mult
         isRegistrationComplete,
         recoveredFrom,
         userRetries,
+        challengeRetries,
         resendsAfterNoResponse,
         resendsAfterTimeout,
         isCancelConfirmed,
-        // While a cancel runs the flow only waits for it, so the step the user left says more.
-        endedInStep: (CANCEL_STEPS.has(lastStep) && cancelledInStep) || lastStep,
+        // After a confirmed cancel the flow only finds out how it ended, so the step the user left says more.
+        endedInStep: cancelledInStep ?? lastStep,
         // An action still running when the flow is cut off counts up to that moment.
         scenarioActionDurationMs: isScenarioAction(pendingRequest) ? now - pendingRequest.startedAt : scenarioActionDurationMs,
         flowDurationMs: now - startedAt,

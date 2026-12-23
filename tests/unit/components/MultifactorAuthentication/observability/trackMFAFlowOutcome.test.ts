@@ -92,7 +92,7 @@ describe('trackMFAFlowOutcome', () => {
 
         expect(mockLogInfo).toHaveBeenCalledWith(
             '[MFA] MFA Flow Success',
-            false,
+            true,
             expect.objectContaining({mfa: expect.objectContaining({scenarioResponse: {httpStatusCode: 403, reason: REASON.CLIENT_ERRORS.UNRECOGNIZED, message: 'reveal refused'}})}),
         );
         expect(everythingReported()).not.toContain(SECRET_BODY.pin);
@@ -130,7 +130,7 @@ describe('trackMFAFlowOutcome', () => {
         trackMFAFlowOutcome(context);
 
         // Then the success log carries the recovery, since a successful flow reports nothing else about it
-        expect(mockLogInfo).toHaveBeenCalledWith('[MFA] MFA Flow Success', false, {mfa: expect.objectContaining({recoveryAttempts: 1, recoveredFrom: RECOVERED_FROM})});
+        expect(mockLogInfo).toHaveBeenCalledWith('[MFA] MFA Flow Success', true, {mfa: expect.objectContaining({recoveryAttempts: 1, recoveredFrom: RECOVERED_FROM})});
     });
 
     it('tags a failed flow with how many recoveries it went through, so failures after a recovery can be filtered', () => {
@@ -163,7 +163,7 @@ describe('trackMFAFlowOutcome', () => {
         trackMFAFlowOutcome(context);
 
         // Then the success log carries all of them
-        expect(mockLogInfo).toHaveBeenCalledWith('[MFA] MFA Flow Success', false, {
+        expect(mockLogInfo).toHaveBeenCalledWith('[MFA] MFA Flow Success', true, {
             mfa: expect.objectContaining({challengeRetries: 1, resendsAfterNoResponse: 1, resendsAfterTimeout: 2, userRetries: 2}),
         });
     });
@@ -378,7 +378,7 @@ describe('trackMFAFlowOutcome', () => {
         trackMFAFlowOutcome(context);
 
         // Then the line says how the flow ended and opens no issue, because nothing failed
-        expect(mockLogInfo).toHaveBeenCalledWith(`[MFA] MFA Flow Error: ${exit}`, false, {mfa: expect.objectContaining({exit, failureClassification: 'routine'})});
+        expect(mockLogInfo).toHaveBeenCalledWith(`[MFA] MFA Flow Error: ${exit}`, true, {mfa: expect.objectContaining({exit, failureClassification: 'routine'})});
         expect(mockCaptureMessage).not.toHaveBeenCalled();
     });
 });

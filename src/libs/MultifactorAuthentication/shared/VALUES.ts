@@ -471,9 +471,9 @@ const SHARED_VALUES = {
         OUTCOME: 'outcome',
         /** The user left offline, which closes the modal without an outcome. */
         CANCELLED_OFFLINE: 'cancelledOffline',
-        /** Another account became active, so the flow was closed. */
+        /** Another session became active before the flow had its outcome. */
         ACCOUNT_CHANGED: 'accountChanged',
-        /** The MFA provider unmounted while the flow was running, e.g. on sign-out. */
+        /** The user signed out or the MFA provider unmounted while the flow was running. */
         STOPPED: 'stopped',
     },
 
