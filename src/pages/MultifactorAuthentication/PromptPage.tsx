@@ -14,8 +14,6 @@ import useThemeStyles from '@hooks/useThemeStyles';
 import type {PlatformStackScreenProps} from '@libs/Navigation/PlatformStackNavigation/types';
 import type {MultifactorAuthenticationModalNavigatorParamList} from '@libs/Navigation/types';
 
-import variables from '@styles/variables';
-
 import CONST from '@src/CONST';
 import type {TranslationPaths} from '@src/languages/types';
 import type SCREENS from '@src/SCREENS';
@@ -70,7 +68,7 @@ function MultifactorAuthenticationPromptPage({route}: MultifactorAuthenticationP
             />
             <FixedFooter style={[styles.flexColumn, styles.gap3]}>
                 {isProcessingPrompt || isCancelConfirmed ? (
-                    <View style={[styles.w100, styles.justifyContentCenter, {height: variables.componentSizeLarge}]}>
+                    <View style={[styles.w100, styles.justifyContentCenter, styles.h13]}>
                         <LoadingIndicator iconSize={28} />
                     </View>
                 ) : (

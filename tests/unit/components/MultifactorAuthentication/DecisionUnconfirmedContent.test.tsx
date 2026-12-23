@@ -1,4 +1,4 @@
-import {act, fireEvent, screen} from '@testing-library/react-native';
+import {act, fireEvent, screen, within} from '@testing-library/react-native';
 
 import CONST from '@src/CONST';
 import ONYXKEYS from '@src/ONYXKEYS';
@@ -107,13 +107,20 @@ describe('the MFA "couldn\'t confirm" screen', () => {
     });
 
     it('says it is trying again while the re-sent request runs, then offers trying again for an idempotent scenario', async () => {
-        // Given the scenario action's answer was lost
-        await loseAnswer((executeScenario) => executeScenario(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.BIOMETRICS_TEST));
+        // Given the scenario action is out and the prompt shows its usual title
+        await sendScenarioAction((executeScenario) => executeScenario(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.BIOMETRICS_TEST));
+        const promptContent = within(screen.getByTestId('MultifactorAuthenticationPromptContent'));
+        expect(promptContent.getByText(translateLocal('multifactorAuthentication.letsAuthenticateYou'))).toBeOnTheScreen();
 
-        // Then the prompt says the request is being sent again, during the pause before the re-send and after it
-        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.retrying'))).toBeOnTheScreen();
+        // When the action's answer is lost
+        await settle(() => executeScenarioActionControl.resolve(LOST));
+
+        // Then the title is replaced, not joined, by the retry message, during the pause before the re-send and after it
+        expect(promptContent.getByText(translateLocal('multifactorAuthentication.unconfirmed.retrying'))).toBeOnTheScreen();
+        expect(screen.queryByText(translateLocal('multifactorAuthentication.letsAuthenticateYou'))).not.toBeOnTheScreen();
         await waitOutResendPause();
-        expect(screen.getByText(translateLocal('multifactorAuthentication.unconfirmed.retrying'))).toBeOnTheScreen();
+        expect(promptContent.getByText(translateLocal('multifactorAuthentication.unconfirmed.retrying'))).toBeOnTheScreen();
+        expect(screen.queryByText(translateLocal('multifactorAuthentication.letsAuthenticateYou'))).not.toBeOnTheScreen();
 
         // When the re-sent answer is lost too
         await settle(() => executeScenarioActionControl.resolve(LOST));

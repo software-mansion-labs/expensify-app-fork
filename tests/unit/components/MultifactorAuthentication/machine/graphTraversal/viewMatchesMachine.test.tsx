@@ -1,4 +1,4 @@
-import {act, fireEvent, screen} from '@testing-library/react-native';
+import {act, fireEvent, screen, within} from '@testing-library/react-native';
 
 import type {MfaActorDoneEvent, MfaInternalEvent, MfaMachineEvent} from '@components/MultifactorAuthentication/machine/machineEvents';
 import mfaMachine from '@components/MultifactorAuthentication/machine/mfaMachine';
@@ -372,8 +372,13 @@ const testConfig = {
             }
             // `resendTransition.test.ts` covers when the flag is set, so this only checks that the text follows it.
             const {isResending} = snapshotToState(state);
-            expect(screen.queryAllByText(translateLocal('multifactorAuthentication.unconfirmed.retrying'))).toHaveLength(isResending ? 1 : 0);
+            const promptContent = within(screen.getByTestId('MultifactorAuthenticationPromptContent'));
+            expect(promptContent.queryAllByText(translateLocal('multifactorAuthentication.unconfirmed.retrying'))).toHaveLength(isResending ? 1 : 0);
             if (isResending) {
+                // The retry message replaces whichever title the prompt had before.
+                expect(screen.queryByText(translateLocal('multifactorAuthentication.letsAuthenticateYou'))).not.toBeOnTheScreen();
+                expect(screen.queryByText(translateLocal('multifactorAuthentication.nowLetsAuthenticateYou'))).not.toBeOnTheScreen();
+                expect(screen.queryByText(translateLocal('multifactorAuthentication.verifyYourself.biometrics'))).not.toBeOnTheScreen();
                 return;
             }
             // The prompt copy bridges into authorization along the three arrival routes - see the
