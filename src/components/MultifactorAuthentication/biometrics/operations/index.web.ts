@@ -1,7 +1,6 @@
 import type {AuthorizeOperationParams, AuthorizeOperationResult, CreateCredentialParams, CreateCredentialResult} from '@components/MultifactorAuthentication/biometrics/shared/types';
 import addMFABreadcrumb from '@components/MultifactorAuthentication/observability/breadcrumbs';
 
-import {getErrorMessage} from '@libs/ErrorUtils';
 import {PASSKEY_AUTH_TYPE} from '@libs/MultifactorAuthentication/Passkeys/VALUES';
 import {
     arrayBufferToBase64URL,
@@ -15,7 +14,7 @@ import {
     isSupportedTransport,
     isWebAuthnSupported,
 } from '@libs/MultifactorAuthentication/Passkeys/WebAuthn';
-import {createCanceledMFAResult, createLocalMFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
+import {createCanceledMFAResult, createLocalMFAError, describeException} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import readOnyxValueOnce from '@libs/MultifactorAuthentication/shared/readOnyxValueOnce';
 
 import {addLocalPasskeyCredential, deleteLocalPasskeyCredentials, getPasskeyOnyxKey, reconcileLocalPasskeysWithBackend} from '@userActions/Passkey';
@@ -114,10 +113,11 @@ async function createCredential(params: CreateCredentialParams): Promise<CreateC
         // `addLocalPasskeyCredential` validates the user ID and rejects duplicate
         // credential IDs before updating Onyx. Don't continue with backend
         // registration when that local validation fails.
-        addMFABreadcrumb('Failed to update local passkey credentials', {message: getErrorMessage(error)}, 'error');
+        const message = describeException(error);
+        addMFABreadcrumb('Failed to update local passkey credentials', {message}, 'error');
         return {
             success: false,
-            error: createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.LOCAL_CREDENTIAL_UPDATE_FAILED, getErrorMessage(error)),
+            error: createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.LOCAL_CREDENTIAL_UPDATE_FAILED, message),
         };
     }
 

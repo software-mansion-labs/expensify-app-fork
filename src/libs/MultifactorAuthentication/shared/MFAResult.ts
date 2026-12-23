@@ -27,11 +27,17 @@ function createMFAErrorFromApiResponse(httpStatusCode: number | undefined, reaso
 }
 
 /**
- * Builds the error for an actor that unexpectedly rejected instead of returning a failed result. The message is reported with the
- * flow outcome, so it names the exception instead of quoting it: an exception's own text can hold user data.
+ * Describes a caught exception for an MFA error's message by its name and code only. The message is reported with the flow
+ * outcome, and an exception's own text can hold user data, like an account or credential ID.
  */
+function describeException(thrown: unknown): string {
+    const {errorName, errorCode} = getErrorNameAndCode(thrown);
+    return errorCode === undefined ? errorName : `${errorName} (code: ${errorCode})`;
+}
+
+/** Builds the error for an actor that unexpectedly rejected instead of returning a failed result. */
 function createUnhandledExceptionMFAError(stepLabel: string, thrown: unknown): MFAError {
-    return createLocalMFAError(VALUES.REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, `${stepLabel} threw: ${getErrorNameAndCode(thrown).errorName}`);
+    return createLocalMFAError(VALUES.REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, `${stepLabel} threw: ${describeException(thrown)}`);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- {} means "no additional data fields" as default generic parameter
@@ -56,4 +62,4 @@ function getMFAFailureError(result: MFAResult): MFAError {
 }
 
 export type {MFAError, MFAFailureSource, MFAResult};
-export {createCanceledMFAResult, createLocalMFAError, createMFAErrorFromApiResponse, createUnhandledExceptionMFAError, getMFAFailureError};
+export {createCanceledMFAResult, createLocalMFAError, createMFAErrorFromApiResponse, createUnhandledExceptionMFAError, describeException, getMFAFailureError};

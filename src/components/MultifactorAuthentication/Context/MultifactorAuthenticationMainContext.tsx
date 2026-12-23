@@ -74,7 +74,7 @@ function MultifactorAuthenticationContextProvider({children}: MultifactorAuthent
         const currentSession = await readOnyxValueOnce(ONYXKEYS.SESSION);
         const currentAccountID = currentSession?.accountID ?? CONST.DEFAULT_NUMBER_ID;
         if (currentAccountID !== flowAccountID) {
-            addMFABreadcrumb('Flow rejected: account changed during initialization', {scenario: scenarioName, flowAccountID, currentAccountID}, 'warning');
+            addMFABreadcrumb('Flow rejected: account changed during initialization', {scenario: scenarioName}, 'warning');
             return;
         }
 

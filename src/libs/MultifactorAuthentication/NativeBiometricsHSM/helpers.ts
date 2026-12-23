@@ -1,5 +1,4 @@
-import {getErrorMessage} from '@libs/ErrorUtils';
-import {createLocalMFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
+import {createLocalMFAError, describeException} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import type {MFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import type {AuthTypeInfo, MultifactorAuthenticationReason} from '@libs/MultifactorAuthentication/shared/types';
 import VALUES from '@libs/MultifactorAuthentication/VALUES';
@@ -97,7 +96,7 @@ const LIBRARY_ERROR_CODE_MAP: Record<string, MultifactorAuthenticationReason> = 
  * Falls back to UNRECOGNIZED for errors without a known code — mirrors decodeWebAuthnError.
  */
 function decodeLibraryError(error: unknown): MFAError {
-    const message = getErrorMessage(error);
+    const message = describeException(error);
     if (error instanceof Error && 'code' in error && typeof error.code === 'string') {
         const reason = LIBRARY_ERROR_CODE_MAP[error.code];
         if (reason) {

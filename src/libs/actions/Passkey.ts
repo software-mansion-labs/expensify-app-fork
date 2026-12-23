@@ -39,7 +39,7 @@ function addLocalPasskeyCredential({userId, credential, existingCredentials}: Ad
     const credentials = existingCredentials ?? [];
 
     if (credentials.some((c) => c.id === credential.id)) {
-        throw new Error(`Passkey credential with id "${credential.id}" already exists for user ${userId}`);
+        throw new Error('Passkey credential already exists for this user');
     }
 
     return setLocalPasskeyCredentials({userId, entry: [...credentials, credential]});

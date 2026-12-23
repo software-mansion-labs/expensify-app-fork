@@ -24,7 +24,8 @@ type FailureClassification = 'routine' | 'alternative_outcome' | 'anomalous' | '
 type MFAFlowExit = ValueOf<typeof CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT>;
 
 type MFAFlowOutcome = {
-    exit: MFAFlowExit;
+    /** A flow cut off by an account change reports no details, so it goes through `trackMFAFlowSessionChange` instead. */
+    exit: Exclude<MFAFlowExit, typeof CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.ACCOUNT_CHANGED>;
 
     /** The last step before the flow ended. For a confirmed cancel it is the step the user confirmed it in. */
     endedInStep: FlowStep;
@@ -67,16 +68,15 @@ type MFAFlowOutcome = {
     /** Whether the device was online for the whole wait whose lost answer ended the flow. Undefined when another reason did. */
     wasOnlineThroughWait: boolean | undefined;
 
-    /** Left out once another session is active, since the outcome then lands in that session's logs. */
-    startState?: MFARegistrationStateSnapshot;
+    startState: MFARegistrationStateSnapshot;
 
-    /** Left out like `startState`, and when reading it failed. */
+    /** Left out when reading it failed. */
     endState?: MFARegistrationStateSnapshot;
 };
 
 function classifyFailure({exit, error, wasOnlineThroughWait}: MFAFlowOutcome): FailureClassification {
     // Nothing failed here: the flow was interrupted from outside.
-    if (exit === CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.ACCOUNT_CHANGED || exit === CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.STOPPED) {
+    if (exit === CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.STOPPED) {
         return 'routine';
     }
     if (!error) {

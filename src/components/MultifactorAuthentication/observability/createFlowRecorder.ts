@@ -27,6 +27,7 @@ import addMFABreadcrumb from './breadcrumbs';
 import {addToHistory, createFlowHistory, summarizeHistory} from './flowHistory';
 import {getEventName, getFlowTransition} from './flowTransition';
 import trackMFAFlowOutcome from './trackMFAFlowOutcome';
+import trackMFAFlowSessionChange from './trackMFAFlowSessionChange';
 import trackMFAFlowStart from './trackMFAFlowStart';
 
 const {MFA_STATE, FLOW_EXIT, REASON, MAX_NETWORK_BREADCRUMBS} = CONST.MULTIFACTOR_AUTHENTICATION;
@@ -131,6 +132,11 @@ function hasSessionChanged({sessionEmail}: FlowRecord): boolean {
     return getCurrentUserEmail() !== sessionEmail;
 }
 
+/** Tells how a flow whose session changed ended: signing out leaves no email behind, switching accounts brings another one. */
+function getSessionChangeExit(): MFAFlowExit {
+    return getCurrentUserEmail() === null ? FLOW_EXIT.STOPPED : FLOW_EXIT.ACCOUNT_CHANGED;
+}
+
 /** Tells how the flow ended, or returns undefined while it is still running. */
 function getExit(event: MfaMachineEvent, snapshot: MfaSnapshot): MFAFlowExit | undefined {
     if (snapshot.status !== 'active') {
@@ -158,9 +164,13 @@ function getOutcomeError(context: MfaContext, exit: MFAFlowExit) {
 
 /**
  * Reports the outcome of the flow. Everything it needs from the flow is read before the first await, so the next flow can't mix
- * into this one. The registration state describes the flow's account, so it is left out once another session is active.
+ * into this one. Once another session is active the line would land in its logs, so only the interruption itself is reported.
  */
 async function reportOutcome(flow: FlowRecord, exit: MFAFlowExit, lastStep: FlowStep): Promise<void> {
+    if (exit === FLOW_EXIT.ACCOUNT_CHANGED || hasSessionChanged(flow)) {
+        trackMFAFlowSessionChange(exit);
+        return;
+    }
     const {accountID, startState, context} = flow;
     const error = getOutcomeError(context, exit);
     const outcome: MFAFlowOutcome = {
@@ -174,15 +184,16 @@ async function reportOutcome(flow: FlowRecord, exit: MFAFlowExit, lastStep: Flow
         softPromptApproved: context.softPromptApproved,
         recoveryAttempts: context.recoveryAttempts,
         ...summarizeHistory(flow.history, lastStep, error?.reason),
+        startState,
     };
 
-    if (exit === FLOW_EXIT.ACCOUNT_CHANGED || hasSessionChanged(flow)) {
-        trackMFAFlowOutcome(outcome);
-        return;
-    }
     // A failed read must not cost the outcome, so it only leaves the end state out.
     const endState = await captureRegistrationState(accountID).catch(() => undefined);
-    trackMFAFlowOutcome(hasSessionChanged(flow) ? outcome : {...outcome, startState, endState});
+    if (hasSessionChanged(flow)) {
+        trackMFAFlowSessionChange(getSessionChangeExit());
+        return;
+    }
+    trackMFAFlowOutcome({...outcome, endState});
 }
 
 /**
@@ -218,7 +229,7 @@ function createFlowRecorder() {
             if (hasSessionChanged(flow)) {
                 // The app closes the flow only some time after the session changed, and until then answers meant for the previous
                 // account still arrive. The flow is over for telemetry, so none of them is recorded.
-                exit = getCurrentUserEmail() === null ? FLOW_EXIT.STOPPED : FLOW_EXIT.ACCOUNT_CHANGED;
+                exit = getSessionChangeExit();
             } else {
                 flow = recordTransition(flow, getFlowTransition(event, snapshot, flow.history.position, isOfflineAtStart), snapshot.context);
                 exit = getExit(event, snapshot);

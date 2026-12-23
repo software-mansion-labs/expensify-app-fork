@@ -370,9 +370,10 @@ describe('trackMFAFlowOutcome', () => {
         expect(mockLogWarn).toHaveBeenCalledWith(`[MFA] MFA Flow Error: ${REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION}`, expect.anything());
     });
 
-    it.each([FLOW_EXIT.ACCOUNT_CHANGED, FLOW_EXIT.STOPPED])('reports a flow that ended as "%s" as routine, named after its exit', (exit) => {
-        // Given a flow interrupted from outside, which has no error and no registration states
-        const context = buildContext({exit, isSuccessful: false, scenarioResponse: undefined, startState: undefined, endState: undefined});
+    it('reports a stopped flow as routine, named after its exit', () => {
+        // Given a flow interrupted from outside, which has no error
+        const exit = FLOW_EXIT.STOPPED;
+        const context = buildContext({exit, isSuccessful: false, scenarioResponse: undefined, endState: undefined});
 
         // When its outcome is tracked
         trackMFAFlowOutcome(context);

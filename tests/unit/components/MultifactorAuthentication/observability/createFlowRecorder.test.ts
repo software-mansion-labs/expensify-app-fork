@@ -826,7 +826,7 @@ describe('createFlowRecorder', () => {
                 exit: FLOW_EXIT.STOPPED,
                 endFlow: ({actor}: ReturnType<typeof startRecordedFlow>) => actor.stop(),
             },
-        ])('reports the flow without registration states when $description', ({exit, endFlow, sessionEmail = SECOND_SESSION}) => {
+        ])('reports only the interruption when $description', ({exit, endFlow, sessionEmail = SECOND_SESSION}) => {
             // Given a flow in progress when the session changes
             const flow = startRecordedFlow(START_EVENTS);
             mockSessionEmail = sessionEmail;
@@ -835,9 +835,7 @@ describe('createFlowRecorder', () => {
             endFlow(flow);
 
             // Then the outcome goes out at once with nothing about the first account, since the line lands in the second one's logs
-            expect(getOutcomes()).toEqual([
-                {message: `[MFA] MFA Flow Error: ${exit}`, data: expect.objectContaining({exit, failureClassification: 'routine', startState: undefined, endState: undefined})},
-            ]);
+            expect(getOutcomes()).toEqual([{message: `[MFA] MFA Flow Error: ${exit}`, data: {exit, isSuccessful: false, failureClassification: 'routine'}}]);
             expect(mockCaptureRegistrationState).not.toHaveBeenCalled();
 
             flow.actor.stop();
@@ -859,16 +857,7 @@ describe('createFlowRecorder', () => {
             expect(getOutcomes()).toEqual([
                 {
                     message: `[MFA] MFA Flow Error: ${FLOW_EXIT.ACCOUNT_CHANGED}`,
-                    data: expect.objectContaining({
-                        exit: FLOW_EXIT.ACCOUNT_CHANGED,
-                        isSuccessful: false,
-                        isAuthorizationComplete: false,
-                        failureClassification: 'routine',
-                        error: {reason: undefined, httpStatusCode: undefined, message: undefined, source: undefined},
-                        scenarioResponse: {httpStatusCode: undefined, reason: undefined, message: undefined},
-                        startState: undefined,
-                        endState: undefined,
-                    }),
+                    data: {exit: FLOW_EXIT.ACCOUNT_CHANGED, isSuccessful: false, failureClassification: 'routine'},
                 },
             ]);
             expect(mockCaptureMessage).not.toHaveBeenCalled();
@@ -888,24 +877,26 @@ describe('createFlowRecorder', () => {
 
             // Then nothing of it is reported, because the breadcrumbs and the outcome now belong to the second session
             expect(getBreadcrumbs()).toEqual([]);
-            expect(getOutcomes().map(({data}) => data)).toEqual([
-                expect.objectContaining({exit: FLOW_EXIT.ACCOUNT_CHANGED, recoveredFrom: undefined, recoveryAttempts: 0, endedInStep: MFA_STATE.REGISTERING_KEY}),
-            ]);
+            expect(getOutcomes().map(({data}) => data)).toEqual([{exit: FLOW_EXIT.ACCOUNT_CHANGED, isSuccessful: false, failureClassification: 'routine'}]);
 
             actor.stop();
         });
 
-        it('drops the registration states when the session changes while they are read', async () => {
-            // Given a flow that succeeded and is reading its end state
-            const {actor} = startRecordedFlow([...START_EVENTS, SIGNED_EVENT, SUCCEEDED_EVENT]);
+        it.each([
+            {description: 'another account', sessionEmail: SECOND_SESSION, exit: FLOW_EXIT.ACCOUNT_CHANGED},
+            {description: 'a sign-out', sessionEmail: null, exit: FLOW_EXIT.STOPPED},
+        ])('drops a failed outcome when the session changes to $description while the end state is read', async ({sessionEmail, exit}) => {
+            // Given a flow that failed and is reading its end state
+            const {actor} = startRecordedFlow([...START_EVENTS, SIGNED_EVENT, FAILED_EVENT]);
             expect(mockCaptureRegistrationState).toHaveBeenCalledTimes(1);
 
             // When the session changes before the read finishes
-            mockSessionEmail = SECOND_SESSION;
+            mockSessionEmail = sessionEmail;
             await waitForBatchedUpdates();
 
-            // Then the outcome is the flow's own, but without the first account's registration states
-            expect(getOutcomes()).toEqual([{message: '[MFA] MFA Flow Success', data: expect.objectContaining({exit: FLOW_EXIT.OUTCOME, startState: undefined, endState: undefined})}]);
+            // Then only the interruption is reported, because the error and the scenario belong to the first account
+            expect(getOutcomes()).toEqual([{message: `[MFA] MFA Flow Error: ${exit}`, data: {exit, isSuccessful: false, failureClassification: 'routine'}}]);
+            expect(mockCaptureMessage).not.toHaveBeenCalled();
 
             actor.stop();
         });
