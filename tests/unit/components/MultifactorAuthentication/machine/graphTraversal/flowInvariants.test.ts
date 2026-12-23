@@ -23,7 +23,9 @@ jest.mock('@components/MultifactorAuthentication/biometrics/captureRegistrationS
     default: () => Promise.resolve({hasServerCredentials: false, hasLocalCredentials: false, hasEverAcceptedSoftPrompt: false}),
 }));
 
-const {addBreadcrumb: mockAddBreadcrumb, captureMessage: mockCaptureMessage} = jest.requireMock<{addBreadcrumb: jest.Mock; captureMessage: jest.Mock}>('@sentry/react-native');
+const {addBreadcrumb: mockAddBreadcrumb, captureMessage: mockCaptureMessage} = jest.requireMock<{addBreadcrumb: jest.Mock<void, [{message: string}]>; captureMessage: jest.Mock}>(
+    '@sentry/react-native',
+);
 const mockLog = jest.requireMock<{default: Record<'info' | 'warn' | 'hmmm' | 'alert', jest.Mock<void, [message: string, ...parameters: unknown[]]>>}>('@libs/Log').default;
 
 const MFA_STATE = CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE;
@@ -101,7 +103,7 @@ function addSecrets(event: MfaMachineEvent): MfaMachineEvent {
     }
 }
 
-// Both suites replay every path of the machine graph, so a transition added to the machine is checked here automatically.
+// These tests replay every path of the machine graph, so a transition added to the machine is checked here automatically.
 describe('MFA flow telemetry invariants', () => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -130,6 +132,19 @@ describe('MFA flow telemetry invariants', () => {
         // Then each flow left exactly one start and one outcome in the logs, because a start without an outcome looks like a crash
         expect(ALL_PATHS.length).toBeGreaterThan(0);
         expect(wrongPaths).toEqual([]);
+    });
+
+    it('never names a breadcrumb in a way Sentry filters out', () => {
+        // Given every path through the machine, since any step can end up in a breadcrumb's name
+        for (const path of ALL_PATHS) {
+            // When the flow runs with the real recorder
+            replayFlowPath(path, {inspect: createFlowRecorder()}).stop();
+        }
+
+        // Then no name contains "auth", because Sentry would show [Filtered] instead of the step
+        const messages = new Set(mockAddBreadcrumb.mock.calls.map(([{message}]) => message));
+        expect(messages.size).toBeGreaterThan(0);
+        expect([...messages].filter((message) => /auth/i.test(message))).toEqual([]);
     });
 
     it('never reports a secret the flow carries', async () => {

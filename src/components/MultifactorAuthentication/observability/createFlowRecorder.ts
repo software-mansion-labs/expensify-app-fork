@@ -87,14 +87,32 @@ function createFlowRecord(event: MultifactorAuthenticationInitEvent, context: Mf
 }
 
 /**
+ * Names a breadcrumb so the trail can be read without opening each entry. Sentry replaces a breadcrumb's message containing "auth"
+ * with [Filtered], so the name is built only from the flow's position, never from the event or the failure's reason.
+ */
+function getBreadcrumbMessage({from, to, result}: FlowTransition): string {
+    if (to.step !== from.step) {
+        return `${from.step} → ${to.step}`;
+    }
+    if (to.isCancelConfirmVisible !== from.isCancelConfirmVisible) {
+        return `Cancel dialog ${to.isCancelConfirmVisible ? 'opened' : 'closed'} in ${to.step}`;
+    }
+    if (result) {
+        return `Result received in ${to.step}`;
+    }
+    return `Network ${to.isOffline ? 'offline' : 'online'} in ${to.step}`;
+}
+
+/**
  * Leaves a breadcrumb for every event that moved the flow, opened or closed the cancel dialog, or finished a step. The last one
  * matters when a confirmed cancel holds the scenario action's result without moving. A breadcrumb that fails is reported here,
  * because the event that left it may also end the flow, and its outcome must still go out.
  */
-function addTransitionBreadcrumb({scenarioName, reportFailure}: FlowRecord, {eventType, from, to, result}: FlowTransition) {
+function addTransitionBreadcrumb({scenarioName, reportFailure}: FlowRecord, transition: FlowTransition) {
+    const {eventType, from, to, result} = transition;
     try {
         addMFABreadcrumb(
-            'Transition',
+            getBreadcrumbMessage(transition),
             {
                 from: from.step,
                 to: to.step,

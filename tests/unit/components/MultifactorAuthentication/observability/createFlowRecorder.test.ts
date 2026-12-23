@@ -108,6 +108,8 @@ const getOutcomes = () => getLogLines(/MFA Flow (Success|Error)/);
 /** Every breadcrumb so far, with its level next to its data. */
 const getBreadcrumbs = () => mockAddBreadcrumb.mock.calls.map(([{level, data}]): LoggedData => ({level, ...data}));
 
+const getBreadcrumbMessages = () => mockAddBreadcrumb.mock.calls.map(([{message}]) => message);
+
 const getStarts = () => getLogLines(/Flow started/);
 
 describe('createFlowRecorder', () => {
@@ -264,7 +266,7 @@ describe('createFlowRecorder', () => {
     describe('breadcrumbs', () => {
         const SCENARIO = CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.BIOMETRICS_TEST;
 
-        it('leaves one for every step, in one format', () => {
+        it('leaves one for every step, named after the step', () => {
             // Given a flow whose scenario action the backend rejects
             const {actor} = startRecordedFlow([...START_EVENTS, SIGNED_EVENT, FAILED_EVENT]);
 
@@ -273,7 +275,13 @@ describe('createFlowRecorder', () => {
 
             // Then it shows the whole way with the event behind each step, and only the failure stands out as an error
             const shared = {level: 'info', scenario: SCENARIO, isOffline: false};
-            expect(mockAddBreadcrumb.mock.calls.every(([{message}]) => message === '[MFA] Transition')).toBe(true);
+            expect(getBreadcrumbMessages()).toEqual([
+                '[MFA] closed → validatingDevice',
+                '[MFA] validatingDevice → decidingRegistration',
+                '[MFA] decidingRegistration → signingChallenge',
+                '[MFA] signingChallenge → awaitingResult',
+                '[MFA] awaitingResult → finalizingOutcome',
+            ]);
             expect(breadcrumbs).toEqual([
                 {...shared, from: MFA_STATE.CLOSED, to: MFA_STATE.VALIDATING_DEVICE, event: 'INIT'},
                 {...shared, from: MFA_STATE.VALIDATING_DEVICE, to: MFA_STATE.DECIDING_REGISTRATION, event: 'xstate.done.actor.validateDevice'},
@@ -347,6 +355,7 @@ describe('createFlowRecorder', () => {
             sendAll([FAILED_EVENT, createActorDoneEvent('cancelScenario', MFA_TEST_CANCEL_ERROR)]);
 
             // Then the held result is visible although the flow didn't move, and the cancel is no error, since the user asked for it
+            expect(getBreadcrumbMessages()).toEqual(['[MFA] Result received in cancellingInFlight', '[MFA] cancellingInFlight → finalizingOutcome']);
             expect(getBreadcrumbs()).toEqual([
                 expect.objectContaining({level: 'error', from: MFA_STATE.CANCELLING_IN_FLIGHT, to: MFA_STATE.CANCELLING_IN_FLIGHT, reason: MFA_TEST_SCENARIO_ACTION_ERROR.reason}),
                 expect.objectContaining({level: 'info', from: MFA_STATE.CANCELLING_IN_FLIGHT, to: MFA_STATE.FINALIZING_OUTCOME, reason: MFA_TEST_CANCEL_ERROR.reason}),
@@ -365,6 +374,7 @@ describe('createFlowRecorder', () => {
 
             // Then both are in the trail, because the step alone doesn't show them
             expect(getBreadcrumbs().map(({event}) => event)).toEqual(['REQUEST_CANCEL', 'DISMISS_CANCEL']);
+            expect(getBreadcrumbMessages()).toEqual(['[MFA] Cancel dialog opened in validatingDevice', '[MFA] Cancel dialog closed in validatingDevice']);
 
             actor.stop();
         });
@@ -386,6 +396,7 @@ describe('createFlowRecorder', () => {
             sendAll([{type: 'NETWORK_OFFLINE'}, {type: 'NETWORK_ONLINE'}]);
 
             // Then both changes are visible, because they can explain a lost answer
+            expect(getBreadcrumbMessages()).toEqual(['[MFA] Network offline in awaitingResult', '[MFA] Network online in awaitingResult']);
             expect(getBreadcrumbs()).toEqual([
                 expect.objectContaining({from: MFA_STATE.AWAITING_RESULT, to: MFA_STATE.AWAITING_RESULT, event: 'NETWORK_OFFLINE', isOffline: true}),
                 expect.objectContaining({from: MFA_STATE.AWAITING_RESULT, to: MFA_STATE.AWAITING_RESULT, event: 'NETWORK_ONLINE', isOffline: false}),
