@@ -114,6 +114,12 @@ const PREFIX_SCOPED_PARAMETERS_WHITELIST = new Map<ForwardedLogPrefix, ReadonlyA
 ]);
 
 /**
+ * Parameters a forwarded log keeps but its breadcrumb leaves out. A log is sent under the session it belongs to, while
+ * breadcrumbs stay in memory after an account switch and get attached to the next account's events.
+ */
+const PARAMETERS_LEFT_OUT_OF_BREADCRUMBS: ReadonlySet<string> = new Set(['mfa.transactionID']);
+
+/**
  * Method deciding whether a log packet should be forwarded to Sentry.
  *
  * ATTENTION!
@@ -180,6 +186,10 @@ function prepareParametersForSentry(parameters: unknown, prefix: ForwardedLogPre
     return filterWhitelistedParameters(flattenNestedParameters(parameters), prefix);
 }
 
+function getBreadcrumbData(params: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+    return params && Object.fromEntries(Object.entries(params).filter(([key]) => !PARAMETERS_LEFT_OUT_OF_BREADCRUMBS.has(key)));
+}
+
 function forwardLogsToSentry(logPacket: string | undefined) {
     if (!logPacket) {
         return;
@@ -220,8 +230,8 @@ function forwardLogsToSentry(logPacket: string | undefined) {
             }
         }
 
-        // Mirror the line as a breadcrumb so the trail shows up on any crash or error. The breadcrumb carries the same
-        // whitelisted keys as the forwarded log, so only opaque ids, never the receipt source, filename, or bytes. You
+        // Mirror the line as a breadcrumb so the trail shows up on any crash or error. The breadcrumb carries only
+        // whitelisted keys of the forwarded log, so only opaque ids, never the receipt source, filename, or bytes. You
         // can search the trace id by data.receiptTraceId. We avoid Sentry.setTag because tags are global, so the latest
         // receipt would overwrite earlier ones and tag unrelated crashes with the wrong id.
         Sentry.addBreadcrumb({
@@ -229,7 +239,7 @@ function forwardLogsToSentry(logPacket: string | undefined) {
             type: 'info',
             level: SENTRY_BREADCRUMB_LEVEL[level],
             message: logLine.message,
-            data: params,
+            data: getBreadcrumbData(params),
         });
     }
 }

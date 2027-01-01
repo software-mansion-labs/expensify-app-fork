@@ -1,7 +1,5 @@
-import type {MFARegistrationStateSnapshot} from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';
 import {getScenarioConfig} from '@components/MultifactorAuthentication/config';
 import mfaMachine from '@components/MultifactorAuthentication/machine/mfaMachine';
-import trackMFAFlowOutcome from '@components/MultifactorAuthentication/observability/trackMFAFlowOutcome';
 
 import {createLocalMFAError, createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
 
@@ -13,24 +11,6 @@ import {createActor, waitFor} from 'xstate';
 const MFA_STATE = CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE;
 const REASON = CONST.MULTIFACTOR_AUTHENTICATION.REASON;
 const CALLBACK_RESPONSE = CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE;
-
-const END_STATE: MFARegistrationStateSnapshot = {hasServerCredentials: true, hasLocalCredentials: true, hasEverAcceptedSoftPrompt: true};
-
-// The cancel and finalize actors run for real here. Only the end-of-flow snapshot read and the
-// telemetry sink are mocked, so the spec can assert what the cancelled flow reports.
-jest.mock('@components/MultifactorAuthentication/biometrics/captureRegistrationState', () => ({
-    __esModule: true,
-    default: () => Promise.resolve(END_STATE),
-}));
-
-jest.mock('@components/MultifactorAuthentication/observability/trackMFAFlowOutcome', () => ({
-    __esModule: true,
-    default: jest.fn(),
-}));
-
-jest.mock('@components/MultifactorAuthentication/observability/breadcrumbs', () => ({__esModule: true, default: jest.fn()}));
-
-const trackMFAFlowOutcomeMock = jest.mocked(trackMFAFlowOutcome);
 
 const FAILURE_OUTCOME = {[MFA_STATE.OPEN]: {[MFA_STATE.FLOW]: {[MFA_STATE.OUTCOME]: MFA_STATE.FAILURE}}};
 
@@ -56,7 +36,7 @@ describe('MFA cancel through to the outcome', () => {
         jest.clearAllMocks();
     });
 
-    it('fails the flow with CANCELED and reports it to the callback and telemetry when the scenario has no onCancel', async () => {
+    it('fails the flow with CANCELED and reports it to the callback when the scenario has no onCancel', async () => {
         // Given a scenario without onCancel whose callback wants the outcome screen
         const callback = jest.fn().mockResolvedValue(CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN);
         const scenario = {...getScenarioConfig(CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.BIOMETRICS_TEST), callback};
@@ -65,11 +45,13 @@ describe('MFA cancel through to the outcome', () => {
         // When the user confirms the cancel on the soft prompt
         const actor = await confirmCancelOnSoftPrompt(scenario);
 
-        // Then the cancel runs through the normal failure outcome, so the callback and telemetry learn the flow was cancelled
+        // Then the cancel runs through the normal failure outcome, so the callback learns the flow was cancelled
         expect(actor.getSnapshot().context.error).toEqual(canceledError);
-        expect(callback).toHaveBeenCalledWith(false, {httpStatusCode: undefined, reason: REASON.LOCAL_ERRORS.CANCELED, body: undefined, isCancelConfirmed: true}, undefined);
-        await waitFor(actor, () => trackMFAFlowOutcomeMock.mock.calls.length > 0);
-        expect(trackMFAFlowOutcomeMock).toHaveBeenCalledWith(expect.objectContaining({isSuccessful: false, error: canceledError, isAuthorizationComplete: false}));
+        expect(callback).toHaveBeenCalledWith(
+            false,
+            {httpStatusCode: undefined, reason: REASON.LOCAL_ERRORS.CANCELED, body: undefined, isCancelConfirmed: true, accountID: actor.getSnapshot().context.accountID},
+            undefined,
+        );
 
         actor.stop();
     });
@@ -85,12 +67,14 @@ describe('MFA cancel through to the outcome', () => {
         // When the user confirms the cancel before any scenario action was sent
         const actor = await confirmCancelOnSoftPrompt(scenario, payload);
 
-        // Then the deny error, not a generic cancel, reaches the callback and telemetry, so callers learn the transaction was denied
-        expect(onCancel).toHaveBeenCalledWith(payload);
+        // Then the deny error, not a generic cancel, reaches the callback, so callers learn the transaction was denied
+        expect(onCancel).toHaveBeenCalledWith(payload, actor.getSnapshot().context.accountID);
         expect(actor.getSnapshot().context.error).toBe(deniedError);
-        expect(callback).toHaveBeenCalledWith(false, {httpStatusCode: undefined, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, body: undefined, isCancelConfirmed: true}, payload);
-        await waitFor(actor, () => trackMFAFlowOutcomeMock.mock.calls.length > 0);
-        expect(trackMFAFlowOutcomeMock).toHaveBeenCalledWith(expect.objectContaining({isSuccessful: false, error: deniedError}));
+        expect(callback).toHaveBeenCalledWith(
+            false,
+            {httpStatusCode: undefined, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, body: undefined, isCancelConfirmed: true, accountID: actor.getSnapshot().context.accountID},
+            payload,
+        );
 
         actor.stop();
     });

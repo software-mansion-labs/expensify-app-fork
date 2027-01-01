@@ -158,7 +158,6 @@ describe('MFA credential creation', () => {
             const result = actor.getSnapshot();
             expect(result.matches(REGISTERING_KEY)).toBe(true);
             expect(result.context.registrationKeyInfo).toBe(MFA_TEST_KEY_INFO);
-            expect(result.context.isRegistrationComplete).toBe(false);
 
             actor.stop();
         });
@@ -234,7 +233,6 @@ describe('MFA credential creation', () => {
             // Then the flow moves on to authorization and drops the key info, since it is no longer needed once registered
             const result = actor.getSnapshot();
             expect(result.matches(AUTHORIZING)).toBe(true);
-            expect(result.context.isRegistrationComplete).toBe(true);
             expect(result.context.registrationKeyInfo).toBeUndefined();
 
             actor.stop();

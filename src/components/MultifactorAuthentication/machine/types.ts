@@ -10,21 +10,14 @@ import type {
     MultifactorAuthenticationScenarioResponse,
 } from '@components/MultifactorAuthentication/config/types';
 
+import type {getErrorNameAndCode} from '@libs/ErrorUtils';
 import type {RegistrationChallenge, SignedChallenge} from '@libs/MultifactorAuthentication/shared/challengeTypes';
 import type {MFAError, MFAResult} from '@libs/MultifactorAuthentication/shared/MFAResult';
-import type {
-    AuthTypeInfo,
-    MultifactorAuthenticationCallbackResponse,
-    MultifactorAuthenticationReason,
-    MultifactorAuthenticationScenarioCallback,
-    RegistrationKeyInfo,
-} from '@libs/MultifactorAuthentication/shared/types';
+import type {AuthTypeInfo, MultifactorAuthenticationCallbackResponse, MultifactorAuthenticationScenarioCallback, RegistrationKeyInfo} from '@libs/MultifactorAuthentication/shared/types';
 
 import type {RunScenarioAction} from '@userActions/MultifactorAuthentication/processing';
 
 import type CONST from '@src/CONST';
-
-import type {ValueOf} from 'type-fest';
 
 /**
  * The machine's context: every field the flow owns and writes. The legacy reducer that used to hold
@@ -37,9 +30,6 @@ type MfaContext = {
 
     /** Current error state - stops the flow and navigates to the failure outcome */
     error: MFAError | undefined;
-
-    /** Scenario name identifier (e.g. 'AUTHORIZE-TRANSACTION') */
-    scenarioName: MultifactorAuthenticationScenario | undefined;
 
     /** Current scenario configuration being executed */
     scenario: MultifactorAuthenticationScenarioConfigFor<MultifactorAuthenticationScenario> | undefined;
@@ -81,12 +71,6 @@ type MfaContext = {
     /** Same idea as `promptPresentationPhase`, for the validate-code screen. */
     validateCodePresentationPhase: ValidateCodePresentationPhase | undefined;
 
-    /** Registration snapshot captured before INIT, carried only for the outcome telemetry's start/end comparison. */
-    registrationStateAtStart: MFARegistrationStateSnapshot | undefined;
-
-    /** Whether this flow completed a fresh credential registration (`creatingCredential` succeeded) before authorizing. */
-    isRegistrationComplete: boolean;
-
     /**
      * Whether the user confirmed a cancel in this flow. The screen behind the dialog reads it to stay busy
      * until the cancel returns. Like the presentation phases, it is kept until the modal fully closes, so
@@ -106,9 +90,6 @@ type MfaContext = {
     /** How many times this flow went back to re-registration after a recoverable credential failure. Once it reaches the limit, such a failure ends the flow instead. */
     recoveryAttempts: number;
 
-    /** The failure the flow's first recovery started from, carried for the outcome telemetry. */
-    recoveredFrom: RecoveredFrom | undefined;
-
     /** How many times the authorization challenge was requested again after its answer was lost. */
     challengeRetries: number;
 
@@ -117,27 +98,7 @@ type MfaContext = {
 
     /** Whether the user tried again with a fresh challenge after the app couldn't confirm the result, which stays unknown. */
     hasRetriedUnconfirmed: boolean;
-
-    /** Why each scenario action re-send in this flow happened, across every signed challenge. Reported with the outcome. */
-    resendReasons: ResendReason[];
-
-    /** Reason of the re-send still waiting for the network. Moved to `resendReasons` once its request goes out. */
-    pendingResendReason: ResendReason | undefined;
-
-    /** How many times the user tried again with a fresh challenge after the app couldn't confirm the result. */
-    userRetries: number;
 };
-
-/** The steps whose failure a fresh key registration can fix. */
-type RecoverableStep =
-    | typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.REGISTERING_KEY
-    | typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.SIGNING_CHALLENGE
-    | typeof CONST.MULTIFACTOR_AUTHENTICATION.MFA_STATE.EXECUTING_SCENARIO_ACTION;
-
-/** See `MfaContext.recoveredFrom`. */
-type RecoveredFrom = {reason: MultifactorAuthenticationReason; step: RecoverableStep};
-/** See `MfaContext.resendReasons`. */
-type ResendReason = ValueOf<typeof CONST.MULTIFACTOR_AUTHENTICATION.RESEND_REASON>;
 
 /** See `MfaContext.promptPresentationPhase`. */
 type PromptPresentationPhase =
@@ -163,16 +124,22 @@ type MfaModalState =
 type MultifactorAuthenticationInitEvent<T extends MultifactorAuthenticationScenario = MultifactorAuthenticationScenario> = {
     type: 'INIT';
     accountID: number;
+
+    /** The machine works with `scenario`; only the flow telemetry reads the name. */
     scenarioName: T;
     scenario: MultifactorAuthenticationScenarioConfigFor<T>;
     payload: MultifactorAuthenticationScenarioParams<T> | undefined;
     runScenarioAction: RunScenarioAction;
+
+    /** Read only by the flow telemetry, to compare with the state at the end. The machine loads its own. */
     registrationStateAtStart: MFARegistrationStateSnapshot;
 };
 
 /** Events handled by the MFA state machine. */
 type MfaEvent =
     | MultifactorAuthenticationInitEvent
+    // The app switched to another account or signed out, so the flow can't go on.
+    | {type: 'ACCOUNT_CHANGED'}
     | {type: 'CLOSE_MODAL'}
     | {type: 'MODAL_CLOSED'}
     | {type: 'SOFT_PROMPT_APPROVED'}
@@ -224,7 +191,10 @@ type AuthorizeInput = {
 };
 
 /** The authorization actor's result. A success carries the signed challenge and the authentication method the ceremony signed it with. */
-type AuthorizeOutput = MFAResult<{signedChallenge: SignedChallenge; authenticationMethod: AuthTypeInfo}>;
+type AuthorizeOutput = MFAResult<{signedChallenge: SignedChallenge; authenticationMethod: AuthTypeInfo}> & {
+    /** Set only when the failure called for clearing the local key, and false when that didn't work. Only the flow telemetry reads it. */
+    isLocalKeyCleared?: boolean;
+};
 
 /** Input the machine passes to the scenario-action actor: the runner bound at INIT and the ceremony's result. */
 type ExecuteScenarioActionInput = {
@@ -238,30 +208,17 @@ type ExecuteScenarioActionInput = {
 type ExecuteScenarioActionOutput = MFAResult<{scenarioResponse: MultifactorAuthenticationScenarioResponse}>;
 
 /**
- * Input the machine passes to the finalize-outcome actor: the scenario's own callback and payload, and
- * the raw flow results (`scenarioResponse`, `error`) plus every flag `trackMFAFlowOutcome` reads. The
- * actor derives success, the callback input and `isAuthorizationComplete` from the raw results itself,
- * so there is exactly one place that interprets them. Named `payload` (not e.g. `scenarioPayload`) so
- * the dev-only XState inspector's name-based masking still covers it - see the inspector-safety note on
- * the finalize actor.
+ * Input the machine passes to the finalize-outcome actor: the scenario's own callback and payload, and the raw flow
+ * results the callback input is derived from. Named `payload` (not e.g. `scenarioPayload`) so the dev-only XState
+ * inspector's name-based masking still covers it - see the inspector-safety note on the finalize actor.
  */
 type FinalizeOutcomeInput = {
     callback: MultifactorAuthenticationScenarioCallback;
     payload: MultifactorAuthenticationScenarioAdditionalParams<MultifactorAuthenticationScenario> | undefined;
-    accountID: number;
-    scenarioName: MultifactorAuthenticationScenario;
     scenarioResponse: MultifactorAuthenticationScenarioResponse | undefined;
     error: MFAError | undefined;
-    authenticationMethod: AuthTypeInfo | undefined;
-    isRegistrationComplete: boolean;
-    softPromptApproved: boolean;
-    registrationStateAtStart: MFARegistrationStateSnapshot | undefined;
     isCancelConfirmed: boolean;
-    recoveryAttempts: number;
-    recoveredFrom: RecoveredFrom | undefined;
-    challengeRetries: number;
-    resendReasons: ResendReason[];
-    userRetries: number;
+    accountID: number;
 };
 
 /**
@@ -272,15 +229,19 @@ type FinalizeOutcomeInput = {
  */
 type FinalizeOutcomeOutput = {
     callbackResponse: MultifactorAuthenticationCallbackResponse;
+
+    /** The exception the callback threw, by its name and code only. Only the flow telemetry reads it. */
+    callbackError?: ReturnType<typeof getErrorNameAndCode>;
 };
 
 /**
- * Input the machine passes to the cancel actor: the scenario's optional cancel logic and its payload.
+ * Input the machine passes to the cancel actor: the scenario's optional cancel logic, its payload and the flow's account.
  * Named `payload` for the inspector masking, same as `FinalizeOutcomeInput`.
  */
 type CancelScenarioInput = {
     onCancel: MultifactorAuthenticationScenarioConfig['onCancel'];
     payload: MultifactorAuthenticationScenarioAdditionalParams<MultifactorAuthenticationScenario> | undefined;
+    accountID: number;
 };
 
 /** The cancel actor's result: the error the cancelled flow fails with, which picks the outcome screen. */
@@ -303,11 +264,9 @@ export type {
     MfaEvent,
     MfaModalState,
     MultifactorAuthenticationInitEvent,
-    RecoverableStep,
     RegisterCredentialInput,
     RegisterCredentialOutput,
     RequestRegistrationChallengeInput,
     RequestRegistrationChallengeOutput,
-    ResendReason,
     ValidateDeviceInput,
 };

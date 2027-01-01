@@ -331,22 +331,45 @@ describe('biometrics operations (web)', () => {
         });
 
         it('fails instead of reporting success when local credential validation throws', async () => {
+            // Given a passkey that was created, but whose local copy can't be saved
             mockAddLocalPasskeyCredential.mockImplementationOnce(() => {
-                throw new Error('Local credential validation failed');
+                throw new Error('private-marker');
             });
             mockCreatePasskeyCredential.mockResolvedValue(buildFakeAttestationCredential(bytesToArrayBuffer([11, 22, 33]), buildFakeAttestationResponse()));
 
+            // When the credential is created
             const result = await createCredential({accountID: ACCOUNT_ID, registrationChallenge: REGISTRATION_CHALLENGE, signal: TEST_SIGNAL});
 
+            // Then the step fails, because without the local copy the passkey can't be used later
             expect(result.success).toBe(false);
             if (result.success) {
                 throw new Error('Expected credential creation to fail');
             }
             expect(result.error.reason).toBe(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.LOCAL_CREDENTIAL_UPDATE_FAILED);
+            // And the message doesn't quote the exception, whose text can hold IDs, because it is reported with the outcome
+            expect(result.error.message).toBe('Error');
 
             await waitForBatchedUpdates();
             const storedCredentials = await getOnyxValue(getPasskeyOnyxKey(String(ACCOUNT_ID)));
             expect(storedCredentials ?? []).toEqual([]);
+        });
+
+        it('tells a passkey that is already stored from a failed write', async () => {
+            // Given an authenticator that returns a passkey this device already has and the server knows
+            const rawId = bytesToArrayBuffer([70, 80, 90]);
+            const existingCredential = {id: arrayBufferToBase64URL(rawId), type: CONST.PASSKEY_CREDENTIAL_TYPE};
+            await Onyx.set(getPasskeyOnyxKey(String(ACCOUNT_ID)), [existingCredential]);
+            await Onyx.merge(ONYXKEYS.ACCOUNT, {multifactorAuthenticationPublicKeyIDs: [existingCredential.id]});
+            mockCreatePasskeyCredential.mockResolvedValue(buildFakeAttestationCredential(rawId, buildFakeAttestationResponse()));
+
+            // When the credential is created
+            const result = await createCredential({accountID: ACCOUNT_ID, registrationChallenge: REGISTRATION_CHALLENGE, signal: TEST_SIGNAL});
+
+            // Then the error names the duplicate, because a failed write has the same reason and needs a different fix
+            expect(result).toEqual({
+                success: false,
+                error: {reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.LOCAL_CREDENTIAL_UPDATE_FAILED, message: 'DuplicatePasskeyError'},
+            });
         });
 
         it('passes the abort signal through to the ceremony, so cancelling the flow can close the passkey dialog', async () => {
@@ -465,16 +488,21 @@ describe('biometrics operations (web)', () => {
         });
 
         it('decodes a rejection from the ceremony into the mapped WebAuthn error', async () => {
+            // Given a registered passkey and a browser that rejects the ceremony, e.g. because the user dismissed it
             await Onyx.set(getPasskeyOnyxKey(String(ACCOUNT_ID)), [{id: LOCAL_PASSKEY_ID, type: CONST.PASSKEY_CREDENTIAL_TYPE}]);
-            mockAuthenticateWithPasskey.mockRejectedValue(new DOMException('The operation was not allowed', 'NotAllowedError'));
+            mockAuthenticateWithPasskey.mockRejectedValue(new DOMException('private-marker', 'NotAllowedError'));
 
+            // When the challenge is signed
             const result = await authorize({accountID: ACCOUNT_ID, challenge: AUTHENTICATION_CHALLENGE, signal: TEST_SIGNAL});
 
+            // Then the failure has the reason mapped to that exception, which picks the failure screen
             expect(result.success).toBe(false);
             if (result.success) {
                 throw new Error('Expected authorization to fail');
             }
             expect(result.error.reason).toBe(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WEBAUTHN.NOT_ALLOWED);
+            // And the browser's own text is left out, because the message is reported with the outcome
+            expect(result.error.message).toBe('NotAllowedError (code: 0)');
         });
 
         it('returns the exact signed-challenge shape and the Passkey authentication method on success', async () => {
@@ -507,24 +535,30 @@ describe('biometrics operations (web)', () => {
         });
 
         it('clears the local passkey list for the account', async () => {
+            // Given an account with a passkey stored on this device
             await Onyx.set(getPasskeyOnyxKey(String(ACCOUNT_ID)), [{id: LOCAL_PASSKEY_ID, type: CONST.PASSKEY_CREDENTIAL_TYPE}]);
 
-            await deleteLocalCredentials(ACCOUNT_ID);
+            // When its local credentials are deleted
+            await expect(deleteLocalCredentials(ACCOUNT_ID)).resolves.toBe(true);
 
+            // Then the list is empty, so the next flow registers a new passkey instead of using one the server rejected
             await waitForBatchedUpdates();
             const storedCredentials = await getOnyxValue(getPasskeyOnyxKey(String(ACCOUNT_ID)));
             expect(storedCredentials ?? []).toEqual([]);
         });
 
         it('keeps the local passkey list when the flow was already cancelled', async () => {
+            // Given a stored passkey and a flow that was already canceled
             const credentials = [{id: LOCAL_PASSKEY_ID, type: CONST.PASSKEY_CREDENTIAL_TYPE}];
             await Onyx.set(getPasskeyOnyxKey(String(ACCOUNT_ID)), credentials);
             const controller = new AbortController();
             controller.abort();
 
-            await deleteLocalCredentials(ACCOUNT_ID, controller.signal);
+            // When the cleanup of that flow runs
+            await expect(deleteLocalCredentials(ACCOUNT_ID, controller.signal)).resolves.toBe(false);
             await waitForBatchedUpdates();
 
+            // Then the passkey stays, because a canceled flow must not change what the device can sign in with
             expect(await getOnyxValue(getPasskeyOnyxKey(String(ACCOUNT_ID)))).toEqual(credentials);
         });
 

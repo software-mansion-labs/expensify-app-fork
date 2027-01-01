@@ -30,6 +30,11 @@ function setLocalPasskeyCredentials({userId, entry}: SetLocalPasskeyCredentialsP
     return Onyx.set(getPasskeyOnyxKey(userId), entry);
 }
 
+/** Has its own name, because telemetry reports only the name of an exception and a failed write would look the same. */
+class DuplicatePasskeyError extends Error {
+    readonly name = 'DuplicatePasskeyError';
+}
+
 type AddLocalPasskeyCredentialParams = PasskeyScope & {
     credential: PasskeyCredential;
     existingCredentials: LocalPasskeyCredentialsEntry | null;
@@ -39,7 +44,7 @@ function addLocalPasskeyCredential({userId, credential, existingCredentials}: Ad
     const credentials = existingCredentials ?? [];
 
     if (credentials.some((c) => c.id === credential.id)) {
-        throw new Error(`Passkey credential with id "${credential.id}" already exists for user ${userId}`);
+        throw new DuplicatePasskeyError('Passkey credential already exists for this user');
     }
 
     return setLocalPasskeyCredentials({userId, entry: [...credentials, credential]});

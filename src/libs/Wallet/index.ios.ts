@@ -11,6 +11,7 @@ import {addCardToAppleWallet, checkWalletAvailability, getCardStatusByIdentifier
 import type {AddCardToWalletOptions} from './types';
 
 import isCardStatusInWallet from './isCardStatusInWallet';
+import WalletProvisioningError from './WalletProvisioningError';
 
 function checkIfWalletIsAvailable(): Promise<boolean> {
     return checkWalletAvailability();
@@ -38,10 +39,22 @@ async function handleAddCardToWallet(card: Card, cardHolderName: string, cardDes
     try {
         const {status} = await addCardToAppleWallet(data, async (nonce, nonceSignature, certificates) => {
             try {
+                // Checked first, so a flow the user left isn't reported as a provisioning failure.
+                if (signal?.aborted) {
+                    throw new Error('Wallet attempt canceled');
+                }
                 // Apple's Try Again callback must not replay a consumed signed challenge.
                 // Rejecting it closes the sheet, so the user starts over with a fresh authentication.
-                if (didRequestProvisioning || signal?.aborted) {
-                    throw new Error('Wallet attempt requires fresh authentication');
+                if (didRequestProvisioning) {
+                    throw new WalletProvisioningError(
+                        {
+                            httpStatusCode: undefined,
+                            reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
+                            message: undefined,
+                            failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.FRESH_AUTHENTICATION_REQUIRED,
+                        },
+                        'Wallet attempt requires fresh authentication',
+                    );
                 }
                 didRequestProvisioning = true;
                 const payload = await issuerEncryptPayloadCallback(nonce, nonceSignature, certificates, card.cardID, authentication);

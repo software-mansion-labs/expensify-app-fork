@@ -1,7 +1,7 @@
-import {getErrorMessage} from '@libs/ErrorUtils';
+import {getErrorNameAndCode} from '@libs/ErrorUtils';
 import Log from '@libs/Log';
 import type {AuthenticationChallenge, RegistrationChallenge} from '@libs/MultifactorAuthentication/shared/challengeTypes';
-import {createLocalMFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
+import {createLocalMFAError, describeException} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import type {MFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import type {MultifactorAuthenticationReason} from '@libs/MultifactorAuthentication/shared/types';
 import VALUES from '@libs/MultifactorAuthentication/VALUES';
@@ -146,15 +146,16 @@ const DOM_EXCEPTION_NAME_MAP: Record<string, MultifactorAuthenticationReason> = 
 
 /** Decodes WebAuthn DOMException errors and maps them to MFAError. */
 function decodeWebAuthnError(error: unknown): MFAError {
-    Log.info('[Passkey] WebAuthn error', false, {error: getErrorMessage(error)});
+    Log.info('[Passkey] WebAuthn error', false, getErrorNameAndCode(error));
+    const message = describeException(error);
     if (error instanceof DOMException) {
         const reason = DOM_EXCEPTION_NAME_MAP[error.name];
         if (reason) {
-            return createLocalMFAError(reason, error.message);
+            return createLocalMFAError(reason, message);
         }
     }
 
-    return createLocalMFAError(VALUES.REASON.LOCAL_ERRORS.WEBAUTHN.UNRECOGNIZED, getErrorMessage(error));
+    return createLocalMFAError(VALUES.REASON.LOCAL_ERRORS.WEBAUTHN.UNRECOGNIZED, message);
 }
 
 export {

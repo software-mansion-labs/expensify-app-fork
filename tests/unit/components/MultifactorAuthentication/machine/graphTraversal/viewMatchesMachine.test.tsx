@@ -169,16 +169,13 @@ function createMfaEventExecutors(executeScenario: ExecuteScenario) {
             });
             await waitForBatchedUpdatesWithAct();
         },
-        // The outcome screen closes through its confirm button. Every other screen only requests a cancel,
-        // so the close there comes from the account-change path; the account is restored once `closing`
-        // has been entered, where the provider no longer watches it.
+        // Only the outcome screen closes the modal itself. Every other screen requests a cancel.
         CLOSE_MODAL: async () => {
-            const currentRoute = mfaNavigationRef.getCurrentRoute()?.name;
-            if (currentRoute === SCREENS.MULTIFACTOR_AUTHENTICATION.OUTCOME_SUCCESS || currentRoute === SCREENS.MULTIFACTOR_AUTHENTICATION.OUTCOME_FAILURE) {
-                fireEvent.press(screen.getByTestId(TEST_ID.OUTCOME_CONFIRM_BUTTON));
-                await waitForBatchedUpdatesWithAct();
-                return;
-            }
+            fireEvent.press(screen.getByTestId(TEST_ID.OUTCOME_CONFIRM_BUTTON));
+            await waitForBatchedUpdatesWithAct();
+        },
+        // The account is restored once `closing` has been entered, where the provider no longer watches it.
+        ACCOUNT_CHANGED: async () => {
             await act(async () => {
                 await Onyx.merge(ONYXKEYS.SESSION, {accountID: MFA_TEST_ACCOUNT_ID + 1});
             });

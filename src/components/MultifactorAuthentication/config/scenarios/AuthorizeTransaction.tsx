@@ -129,7 +129,7 @@ export default {
         if (callbackInput.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNCONFIRMED) {
             forgetLocallyProcessed3DSTransactionReview(payload.transactionID);
         } else if (!callbackInput.isCancelConfirmed) {
-            fireAndForgetDenyTransaction({transactionID: payload.transactionID});
+            fireAndForgetDenyTransaction({transactionID: payload.transactionID}, callbackInput.accountID);
         }
 
         return CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN;
@@ -142,11 +142,11 @@ export default {
      * Unlike `callback` which fire-and-forgets the deny (because the outcome screen will be shown regardless),
      * onCancel awaits denyTransaction so the returned reason determines which outcome screen is displayed.
      */
-    onCancel: async (payload) => {
+    onCancel: async (payload, accountID) => {
         if (!isAuthorizeTransactionPayload(payload)) {
             return createLocalMFAError(CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED, undefined);
         }
-        const {httpStatusCode, reason, message} = await denyTransaction({transactionID: payload.transactionID});
+        const {httpStatusCode, reason, message} = await denyTransaction({transactionID: payload.transactionID}, accountID);
         return createMFAErrorFromApiResponse(httpStatusCode, reason ?? CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.CANCELED, message);
     },
     failureScreens: {

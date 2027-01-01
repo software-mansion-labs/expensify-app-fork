@@ -190,6 +190,28 @@ describe('MultifactorAuthentication processing', () => {
             expect(result.success).toBe(false);
         });
 
+        it('should keep the part of the action that failed', async () => {
+            // Given a failure that says which part of the action it came from
+            mockAction.mockResolvedValue({
+                httpStatusCode: undefined,
+                reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
+                message: undefined,
+                failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.WALLET_STATUS,
+            });
+
+            // When the response is turned into a result
+            const result = await processScenarioAction(mockAction);
+
+            // Then the error carries it, since the flow outcome is reported from the error
+            expect(result).toEqual({
+                success: false,
+                error: {
+                    reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.WALLET_PROVISIONING_FAILED,
+                    source: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.WALLET_STATUS,
+                },
+            });
+        });
+
         // Given the action returns a response body with scenario-specific data
         // When processScenarioAction receives the response
         // Then it should forward the body in the result

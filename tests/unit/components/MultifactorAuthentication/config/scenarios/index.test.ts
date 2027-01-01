@@ -80,19 +80,23 @@ describe('MultifactorAuthentication Scenarios Config', () => {
      * This tests the default behavior for scenarios that don't override the callback.
      */
     it('should have default callback that returns SHOW_OUTCOME_SCREEN', async () => {
+        // Given a scenario that defines no callback of its own
         const config = MULTIFACTOR_AUTHENTICATION_SCENARIO_CONFIG as MultifactorAuthenticationScenarioConfigRecord;
         const biometricsTestConfig = config[CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.BIOMETRICS_TEST];
 
+        // When its flow succeeds
         const callbackResult = await biometricsTestConfig.callback?.(
             true,
             {
                 httpStatusCode: 200,
                 body: {},
                 isCancelConfirmed: false,
+                accountID: 1,
             },
             undefined,
         );
 
+        // Then the outcome screen shows, because without a custom callback the user would get no confirmation
         expect(callbackResult).toBe(CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN);
     });
 
@@ -138,6 +142,7 @@ describe('MultifactorAuthentication Scenarios Config', () => {
         });
 
         it('should return SHOW_OUTCOME_SCREEN on authentication failure', async () => {
+            // Given the scenario that sets a PIN while ordering a card
             const config = MULTIFACTOR_AUTHENTICATION_SCENARIO_CONFIG as MultifactorAuthenticationScenarioConfigRecord;
             const setPinScenario = config[CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.SET_PIN_ORDER_CARD];
 
@@ -149,27 +154,33 @@ describe('MultifactorAuthentication Scenarios Config', () => {
                     reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION,
                     body: {},
                     isCancelConfirmed: false,
+                    accountID: 1,
                 },
                 validPayload,
             );
 
+            // Then the outcome screen shows, because it is the only place that tells the user the PIN wasn't set
             expect(callbackResult).toBe(CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN);
         });
 
         it('should return SHOW_OUTCOME_SCREEN when payload is undefined', async () => {
+            // Given the scenario that sets a PIN while ordering a card
             const config = MULTIFACTOR_AUTHENTICATION_SCENARIO_CONFIG as MultifactorAuthenticationScenarioConfigRecord;
             const setPinScenario = config[CONST.MULTIFACTOR_AUTHENTICATION.SCENARIO.SET_PIN_ORDER_CARD];
 
+            // When it succeeds but its payload is missing
             const callbackResult = await setPinScenario.callback?.(
                 true,
                 {
                     httpStatusCode: 200,
                     body: {},
                     isCancelConfirmed: false,
+                    accountID: 1,
                 },
                 undefined,
             );
 
+            // Then it falls back to the outcome screen, because without the payload it can't tell which card to go to
             expect(callbackResult).toBe(CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN);
         });
     });
