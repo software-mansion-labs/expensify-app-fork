@@ -127,12 +127,6 @@ type MultifactorAuthenticationScenarioBase<T extends Record<string, unknown> = E
 
     /** The action waits on the user outside the modal, e.g. in a native wallet sheet, so a long wait doesn't mean a hung request. */
     actionWaitsOnUser?: true;
-
-    /**
-     * Copy for the screen shown when the app can't tell whether the action went through. `retrySubtitle` shows next to
-     * "Try again" and `checkSubtitle` when no retry is offered. Whatever is left out falls back to the generic copy.
-     */
-    unconfirmedCopy?: {title: TranslationPaths; retrySubtitle?: TranslationPaths; checkSubtitle?: TranslationPaths};
 };
 
 /**
@@ -205,7 +199,7 @@ type MultifactorAuthenticationScenarioParameters = {
         'signedChallenge'
     >;
 } & {
-    // eslint-disable-next-line @typescript-eslint/naming-convention
+    // eslint-disable-next-line hosted/naming-convention
     'REGISTER-BIOMETRICS': RegisterBiometricsParams;
 };
 

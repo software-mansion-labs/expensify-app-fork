@@ -112,10 +112,6 @@ export default {
     action: authorizeTransaction,
     // A repeated approve answers "already approved" or "already denied".
     idempotent: true,
-    unconfirmedCopy: {
-        title: 'multifactorAuthentication.unconfirmed.decision.title',
-        retrySubtitle: 'multifactorAuthentication.unconfirmed.decision.retrySubtitle',
-    },
 
     // AuthorizeTransaction's callback navigates to the outcome screen, but if it knows the user is going to see an error outcome, we explicitly deny the transaction to make sure the user can't re-approve it on another device.
     // A confirmed cancel already sent its deny from `onCancel`, so no second one goes out then. Neither does one for an
@@ -124,6 +120,10 @@ export default {
     callback: async (isSuccessful, callbackInput, payload) => {
         // isAuthorizeTransactionPayload is a type guard - we know that payload here will always be an AuthorizeTransaction Payload, but the type guard lets Typescript guarantee it
         if (isSuccessful || !isAuthorizeTransactionPayload(payload)) {
+            return CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN;
+        }
+        // The approval stands, and the outcome screen reports it as approved. This is also how the server answers a re-sent approve whose first answer was lost.
+        if (callbackInput.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.CLIENT_ERRORS.ALREADY_APPROVED_APPROVE_ATTEMPTED) {
             return CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN;
         }
         if (callbackInput.reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNCONFIRMED) {

@@ -27,6 +27,7 @@ import type {Card, ProvisioningCardData} from '@src/types/onyx';
 import type {TokenizationStatus} from '@expensify/react-native-wallet';
 
 import {addCardToGoogleWallet, getSecureWalletInfo} from '@expensify/react-native-wallet';
+import {CONST as COMMON_CONST} from 'expensify-common';
 import React, {useEffect} from 'react';
 
 import createMock from '../../../utils/createMock';
@@ -48,6 +49,7 @@ const SECOND_ACCOUNT_ID = 456;
 let mockIsOffline = false;
 let mockAccountID = FIRST_ACCOUNT_ID;
 let mockRegistrationState = ENROLLED;
+let mockPrimaryLogin: string | undefined;
 type MockOperations = {
     deviceVerificationType: string;
     deviceCheckFailureReason: string;
@@ -84,7 +86,10 @@ jest.mock('@components/MultifactorAuthentication/biometrics/operations', () => {
 });
 const mockOperations = jest.requireMock<{mockState: MockOperations}>('@components/MultifactorAuthentication/biometrics/operations').mockState;
 jest.mock('@components/MultifactorAuthentication/biometrics/captureRegistrationState', () => ({__esModule: true, default: () => Promise.resolve(mockRegistrationState)}));
-jest.mock('@libs/MultifactorAuthentication/shared/readOnyxValueOnce', () => ({__esModule: true, default: () => Promise.resolve({accountID: mockAccountID})}));
+jest.mock('@libs/MultifactorAuthentication/shared/readOnyxValueOnce', () => ({
+    __esModule: true,
+    default: (key: string) => Promise.resolve(key === 'account' ? {primaryLogin: mockPrimaryLogin} : {accountID: mockAccountID}),
+}));
 jest.mock('@libs/CurrentUserStore', () => ({...jest.requireActual<Record<string, unknown>>('@libs/CurrentUserStore'), getCurrentUserAccountID: () => mockAccountID}));
 jest.mock('@hooks/useCurrentUserPersonalDetails', () => ({__esModule: true, default: () => ({accountID: mockAccountID})}));
 jest.mock('@hooks/useNetwork', () => ({__esModule: true, default: () => ({isOffline: mockIsOffline})}));
@@ -194,6 +199,7 @@ describe('Wallet MFA provider', () => {
         mockAccountID = FIRST_ACCOUNT_ID;
         setForceOffline(false);
         mockRegistrationState = ENROLLED;
+        mockPrimaryLogin = undefined;
         mockOperations.deviceVerificationType = 'BIOMETRICS_HSM';
         mockOperations.doesDeviceSupportAuthenticationMethod.mockResolvedValue(true);
         mockOperations.authorize.mockReset().mockResolvedValue(signedResult);
@@ -337,16 +343,23 @@ describe('Wallet MFA provider', () => {
         expect(internal.state.error?.reason).toBe(REASON.LOCAL_ERRORS.WALLET_PROVISIONING_CANCELED);
     });
 
-    it('requires the existing enrollment flow before wallet provisioning', async () => {
-        // Given a device without an enrolled credential.
+    it('requests the enrollment code at the primary contact before wallet provisioning', async () => {
+        // Given an unenrolled device and an account whose primary contact is a phone login.
+        const deviceCheck = Promise.withResolvers<boolean>();
+        const workEmail = 'user@example.com';
         mockRegistrationState = FRESH_DEVICE;
+        mockPrimaryLogin = `+12025550123${CONST.SMS.DOMAIN}`;
+        mockOperations.doesDeviceSupportAuthenticationMethod.mockReturnValueOnce(deviceCheck.promise);
         render(renderTree());
 
-        // When a UK/EU card starts wallet authentication.
+        // When the work email becomes primary during the device check.
         await startWalletScenario();
+        await waitFor(() => expect(mockOperations.doesDeviceSupportAuthenticationMethod).toHaveBeenCalledTimes(1));
+        mockPrimaryLogin = workEmail;
+        await act(async () => deviceCheck.resolve(true));
 
-        // Then existing validate-code enrollment starts and no wallet/native authorization runs prematurely.
-        await waitFor(() => expect(requestValidateCodeAction).toHaveBeenCalled());
+        // Then the app requests the enrollment code at the work email before it authorizes the wallet.
+        await waitFor(() => expect(requestValidateCodeAction).toHaveBeenCalledWith({email: workEmail, reasonCode: COMMON_CONST.VALIDATE_CODE_REASONS.REGISTER_AUTHENTICATION_KEY}));
         expect(handleAddCardToWallet).not.toHaveBeenCalled();
         expect(mockOperations.authorize).not.toHaveBeenCalled();
     });
@@ -440,7 +453,7 @@ describe('Wallet MFA provider', () => {
                 state: '',
                 city: 'London',
                 country: 'GB',
-                // eslint-disable-next-line @typescript-eslint/naming-convention -- Match the provisioning API response field.
+                // eslint-disable-next-line hosted/naming-convention -- Match the provisioning API response field.
                 postal_code: 'SW1A',
                 phone: '+441234',
             },
