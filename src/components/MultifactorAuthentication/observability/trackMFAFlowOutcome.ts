@@ -11,7 +11,7 @@ import type {ValueOf} from 'type-fest';
 
 import * as Sentry from '@sentry/react-native';
 
-import type {FlowStep, RecoveryCause} from './flowTransition';
+import type {HistorySummary} from './flowHistory';
 
 import {isLostAnswerError} from './flowTransition';
 
@@ -19,61 +19,36 @@ type FailureClassification = 'routine' | 'alternative_outcome' | 'anomalous' | '
 
 type MFAFlowExit = ValueOf<typeof CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT>;
 
-type MFAFlowOutcome = {
+type MFAFlowOutcome = HistorySummary & {
     /** A flow cut off by an account change reports no details, so it goes through `trackMFAFlowSessionChange` instead. */
     exit: Exclude<MFAFlowExit, typeof CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.ACCOUNT_CHANGED>;
-
-    /** The last step before the flow ended. For a confirmed cancel it is the step the user confirmed it in. */
-    endedInStep: FlowStep;
-    isSuccessful: boolean;
     scenario: MultifactorAuthenticationScenario;
 
-    /** Callers pass the scenario response as-is; only its status, reason and message ever leave this module. */
-    scenarioResponse: MultifactorAuthenticationScenarioResponse | undefined;
+    /** Without the response's `body`, which carries scenario secrets like the card PIN. */
+    scenarioResponse: Pick<MultifactorAuthenticationScenarioResponse, 'httpStatusCode' | 'reason' | 'message'> | undefined;
 
     /** Undefined for a success, and for a flow that was interrupted before it had a result. */
     error: MFAError | undefined;
     authenticationMethod: AuthTypeName | undefined;
-    isRegistrationComplete: boolean;
-    isAuthorizationComplete: boolean;
     softPromptApproved: boolean;
     recoveryAttempts: number;
-    recoveredFrom: RecoveryCause | undefined;
-
-    /** Automatic requests for a new authorization challenge after its answer was lost. */
-    challengeRetries: number;
-
-    /** Automatic re-sends of the scenario action after its answer was lost. */
-    resendsAfterNoResponse: number;
-
-    /** Automatic re-sends of the scenario action after it took too long. */
-    resendsAfterTimeout: number;
-
-    /** Retries the user started with a fresh challenge after the app couldn't confirm the result. */
-    userRetries: number;
-
-    /** Whether the user confirmed the cancel dialog, also offline, where the flow ends without running the cancel. */
-    isCancelConfirmed: boolean;
-
-    /** How long the last scenario action took. For the wallet it includes the time the user spent in the native sheet. */
-    scenarioActionDurationMs: number | undefined;
-
-    /** From the start of the flow to its outcome, including the time it waited on the user. */
-    flowDurationMs: number;
-
-    /** Whether the device was online for the whole wait whose lost answer ended the flow. Undefined when another reason did. */
-    wasOnlineThroughWait: boolean | undefined;
-
     startState: MFARegistrationStateSnapshot;
 
     /** Left out when reading it failed. */
     endState?: MFARegistrationStateSnapshot;
 };
 
+/** How a flow interrupted from outside counts, since nothing failed in it. */
+const INTERRUPTION_CLASSIFICATION: FailureClassification = 'routine';
+
+/** The dashboards filter on this text, so every line about an unsuccessful flow is built here. */
+function getFlowErrorMessage(cause: string): string {
+    return `MFA Flow Error: ${cause}`;
+}
+
 function classifyFailure({exit, error, wasOnlineThroughWait}: MFAFlowOutcome): FailureClassification {
-    // Nothing failed here: the flow was interrupted from outside.
     if (exit === CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.STOPPED) {
-        return 'routine';
+        return INTERRUPTION_CLASSIFICATION;
     }
     if (!error) {
         return 'unclassified';
@@ -96,13 +71,25 @@ function classifyFailure({exit, error, wasOnlineThroughWait}: MFAFlowOutcome): F
 }
 
 /**
+ * Builds the exception Sentry shows for a failure with known stack frames. Sentry applies source maps only to the stack of an exception,
+ * not to text in `extra`. The original exception can't be sent, because its message can hold user data.
+ */
+function createReportableException(message: string, stack: string): Error {
+    const exception = new Error(message);
+    // The first line has to be a header, because Sentry's parser can skip it.
+    exception.stack = `${exception.name}: ${message}\n${stack}`;
+    return exception;
+}
+
+/**
  * Reports how a flow ended: always as a log line, and as a Sentry event when the failure isn't an expected one. The log line goes
  * first, so an exception from Sentry can't take the outcome with it.
  */
 function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
-    const {scenario, error, isSuccessful} = outcome;
+    const {scenario, error} = outcome;
+    const isSuccessful = outcome.exit === CONST.MULTIFACTOR_AUTHENTICATION.FLOW_EXIT.OUTCOME && error === undefined;
     const failureClassification = isSuccessful ? undefined : classifyFailure(outcome);
-    const eventMessage = isSuccessful ? 'MFA Flow Success' : `MFA Flow Error: ${error?.reason ?? outcome.exit}`;
+    const eventMessage = isSuccessful ? 'MFA Flow Success' : getFlowErrorMessage(error?.reason ?? outcome.exit);
 
     // The scenario response `body` carries scenario secrets: the reveal scenarios put the card PIN and the PAN, expiration and
     // CVV there. Every reported field is therefore listed by name instead of spreading the outcome.
@@ -121,11 +108,12 @@ function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
             httpStatusCode: error?.httpStatusCode,
             message: error?.message,
             source: error?.source,
+            stack: error?.stack,
         },
         failureClassification,
         authenticationMethod: outcome.authenticationMethod,
         isRegistrationComplete: outcome.isRegistrationComplete,
-        isAuthorizationComplete: outcome.isAuthorizationComplete,
+        isAuthorizationComplete: outcome.scenarioResponse !== undefined,
         softPromptApproved: outcome.softPromptApproved,
         recoveryAttempts: outcome.recoveryAttempts,
         recoveredFrom: outcome.recoveredFrom,
@@ -148,8 +136,8 @@ function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
     }
 
     Log.warn(`[MFA] ${eventMessage}`, {mfa: extra});
-    Sentry.captureMessage(eventMessage, {
-        level: 'error',
+    const captureContext = {
+        level: 'error' as const,
         tags: {
             [CONST.TELEMETRY.TAGS.MFA_SCENARIO]: scenario,
             ...(error && {[CONST.TELEMETRY.TAGS.MFA_ERROR_REASON]: error.reason}),
@@ -157,8 +145,14 @@ function trackMFAFlowOutcome(outcome: MFAFlowOutcome): void {
         },
         extra,
         fingerprint: ['mfa-flow-outcome', 'error', error?.reason ?? outcome.scenarioResponse?.reason ?? 'unknown'],
-    });
+    };
+    if (error?.stack) {
+        Sentry.captureException(createReportableException(eventMessage, error.stack), captureContext);
+        return;
+    }
+    Sentry.captureMessage(eventMessage, captureContext);
 }
 
 export default trackMFAFlowOutcome;
+export {getFlowErrorMessage, INTERRUPTION_CLASSIFICATION};
 export type {MFAFlowExit, MFAFlowOutcome};

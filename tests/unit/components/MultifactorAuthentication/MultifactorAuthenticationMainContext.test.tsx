@@ -85,6 +85,7 @@ jest.mock('@components/MultifactorAuthentication/biometrics/operations', () => {
 const mockOperations = jest.requireMock<{mockState: MockOperations}>('@components/MultifactorAuthentication/biometrics/operations').mockState;
 jest.mock('@components/MultifactorAuthentication/biometrics/captureRegistrationState', () => ({__esModule: true, default: () => Promise.resolve(mockRegistrationState)}));
 jest.mock('@libs/MultifactorAuthentication/shared/readOnyxValueOnce', () => ({__esModule: true, default: () => Promise.resolve({accountID: mockAccountID})}));
+jest.mock('@libs/CurrentUserStore', () => ({...jest.requireActual<Record<string, unknown>>('@libs/CurrentUserStore'), getCurrentUserAccountID: () => mockAccountID}));
 jest.mock('@hooks/useCurrentUserPersonalDetails', () => ({__esModule: true, default: () => ({accountID: mockAccountID})}));
 jest.mock('@hooks/useNetwork', () => ({__esModule: true, default: () => ({isOffline: mockIsOffline})}));
 jest.mock('@libs/Wallet', () => ({handleAddCardToWallet: jest.fn(), isCardInWallet: jest.fn(() => Promise.resolve(true))}));

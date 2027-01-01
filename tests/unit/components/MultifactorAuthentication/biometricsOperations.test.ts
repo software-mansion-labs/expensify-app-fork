@@ -422,15 +422,15 @@ describe('biometrics operations (native)', () => {
 
     describe('deleteLocalCredentials', () => {
         it('deletes the HSM key with the account-specific alias', async () => {
-            await deleteLocalCredentials(ACCOUNT_ID);
+            await expect(deleteLocalCredentials(ACCOUNT_ID)).resolves.toBe(true);
 
             expect(mockDeleteKeys).toHaveBeenCalledWith('12345_HSM_KEY');
         });
 
-        it('does not throw when the deletion fails', async () => {
+        it('does not throw when the deletion fails and says that the key is still there', async () => {
             mockDeleteKeys.mockRejectedValue(new Error('Keystore unavailable'));
 
-            await expect(deleteLocalCredentials(ACCOUNT_ID)).resolves.toBeUndefined();
+            await expect(deleteLocalCredentials(ACCOUNT_ID)).resolves.toBe(false);
         });
 
         it('does not run a queued deletion after its flow is canceled', async () => {
@@ -449,8 +449,8 @@ describe('biometrics operations (native)', () => {
             controller.abort();
             resolveCreation({publicKey: LOCAL_PUBLIC_KEY_BASE64});
             await creationPromise;
-            await deletionPromise;
 
+            await expect(deletionPromise).resolves.toBe(false);
             expect(mockDeleteKeys).not.toHaveBeenCalled();
         });
 

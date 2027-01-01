@@ -112,6 +112,27 @@ function getErrorNameAndCode(error: unknown): {errorName: string; errorCode: str
     return {errorName: error instanceof Error ? error.name : typeof error, errorCode: getErrorCode(error)};
 }
 
+const MAX_LOGGED_STACK_FRAMES = 5;
+
+/** A stack line that only names a place in the code: `at fn (file:1:2)` in Hermes and V8, `fn@file:1:2` in JavaScriptCore and Firefox. */
+const STACK_FRAME_REGEX = /^(?:at .+|[^@]*@.+):\d+:\d+\)?$/;
+
+/**
+ * Says where a caught exception was thrown, without its message, which can hold user data. V8 and Hermes put the message in
+ * front of the frames and it can span several lines, so it is cut out first and then only lines that look like a frame are kept.
+ */
+function getStackFrames(error: unknown): string | undefined {
+    if (!(error instanceof Error) || !error.stack) {
+        return undefined;
+    }
+    const frames = error.stack
+        .replace(error.message, () => '')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => STACK_FRAME_REGEX.test(line));
+    return frames.length > 0 ? frames.slice(0, MAX_LOGGED_STACK_FRAMES).join('\n') : undefined;
+}
+
 // We can assume that if error is a string, it has already been translated because it is server error
 function getErrorMessageWithTranslationData(error: string | null): string {
     return error ?? '';
@@ -304,6 +325,7 @@ export {
     getErrorCode,
     getErrorMessage,
     getErrorNameAndCode,
+    getStackFrames,
     getErrorsWithTranslationData,
     getLatestErrorField,
     getLatestErrorFieldForAnyField,

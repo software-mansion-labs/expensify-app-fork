@@ -9,10 +9,10 @@ import type {MfaMachineEvent} from '@components/MultifactorAuthentication/machin
 import type {MfaSnapshot} from '@components/MultifactorAuthentication/machine/mfaMachine';
 import type {MfaContext, MultifactorAuthenticationInitEvent} from '@components/MultifactorAuthentication/machine/types';
 
-import {getCurrentUserEmail} from '@libs/CurrentUserStore';
+import {getCurrentUserAccountID} from '@libs/CurrentUserStore';
 import {getErrorNameAndCode} from '@libs/ErrorUtils';
 import Log from '@libs/Log';
-import {createLocalMFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
+import {createLocalMFAError, createUnhandledExceptionMFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import {getIsOffline} from '@libs/NetworkState';
 
 import CONST from '@src/CONST';
@@ -35,18 +35,14 @@ const {MFA_STATE, FLOW_EXIT, REASON, MAX_NETWORK_BREADCRUMBS} = CONST.MULTIFACTO
 /** What the recorder knows about the flow in progress. */
 type FlowRecord = {
     scenarioName: MultifactorAuthenticationInitEvent['scenarioName'];
-    accountID: number;
 
-    /** The logger stamps lines with the email current at that moment, so a different one means the outcome lands in someone else's logs. */
-    sessionEmail: string | null;
+    /** The logger stamps lines with the session current at that moment, so another account there means the outcome lands in someone else's logs. */
+    accountID: number;
 
     startState: MFARegistrationStateSnapshot;
     isOutcomeReported: boolean;
 
     history: FlowHistory;
-
-    /** The machine's context after the last recorded event. */
-    context: MfaContext;
     networkBreadcrumbCount: number;
     reportFailure: (error: unknown) => void;
 };
@@ -72,15 +68,13 @@ function createFailureReporter(): FlowRecord['reportFailure'] {
     };
 }
 
-function createFlowRecord(event: MultifactorAuthenticationInitEvent, context: MfaContext): FlowRecord {
+function createFlowRecord(event: MultifactorAuthenticationInitEvent): FlowRecord {
     return {
         scenarioName: event.scenarioName,
         accountID: event.accountID,
-        sessionEmail: getCurrentUserEmail(),
         startState: event.registrationStateAtStart,
         isOutcomeReported: false,
         history: createFlowHistory(),
-        context,
         networkBreadcrumbCount: 0,
         reportFailure: createFailureReporter(),
     };
@@ -95,13 +89,17 @@ type FlowBreadcrumb = {
 
 /**
  * Names the breadcrumb of an event that moved the flow, opened or closed the cancel dialog, finished a step, or changed the network
- * while the flow depends on it. Returns undefined for any other event. A finished step matters also without a move, when a confirmed
+ * while the flow depends on it. Returns undefined for any other event, and for the start, which the `Flow started` line already puts
+ * in the trail. A finished step matters also without a move, when a confirmed
  * cancel holds the scenario action's result.
  *
  * Sentry replaces a breadcrumb's message containing "auth" with [Filtered], so the name is built only from the flow's position,
  * never from the event or the failure's reason.
  */
 function getBreadcrumb({from, to, result, isNetworkDependent}: FlowTransition): FlowBreadcrumb | undefined {
+    if (from.step === MFA_STATE.CLOSED) {
+        return undefined;
+    }
     if (to.step !== from.step) {
         return {message: `${from.step} → ${to.step}`, isNetworkChange: false};
     }
@@ -133,6 +131,7 @@ function addTransitionBreadcrumb({scenarioName, reportFailure}: FlowRecord, mess
                 isOffline: to.isOffline,
                 ...(result?.reason && {reason: result.reason}),
                 ...(result?.httpStatusCode !== undefined && {httpStatusCode: result.httpStatusCode}),
+                ...result?.details,
             },
             result?.hasFailed ? 'error' : 'info',
         );
@@ -151,75 +150,81 @@ function recordTransition(flow: FlowRecord, transition: FlowTransition, context:
     return {
         ...flow,
         history: addToHistory(flow.history, transition, context.recoveryAttempts),
-        context,
         networkBreadcrumbCount: flow.networkBreadcrumbCount + (breadcrumb?.isNetworkChange && !isOverLimit ? 1 : 0),
     };
 }
 
 /**
- * Tells how the flow ended if its session changed, or returns undefined while the session is the same. Signing out leaves no email
- * behind, switching accounts brings another one.
+ * Tells how the flow ended if its session changed, or returns undefined while the session is the same. Signing out leaves no account
+ * behind, switching accounts brings another one. The email isn't compared, because the user can change it and keep the account.
  */
-function getSessionChangeExit({sessionEmail}: FlowRecord): MFAFlowExit | undefined {
-    const currentEmail = getCurrentUserEmail();
-    if (currentEmail === sessionEmail) {
+function getSessionChangeExit({accountID}: FlowRecord): MFAFlowExit | undefined {
+    const currentAccountID = getCurrentUserAccountID();
+    if (currentAccountID === accountID) {
         return undefined;
     }
-    return currentEmail === null ? FLOW_EXIT.STOPPED : FLOW_EXIT.ACCOUNT_CHANGED;
+    return !currentAccountID ? FLOW_EXIT.STOPPED : FLOW_EXIT.ACCOUNT_CHANGED;
 }
 
 /** Tells how the flow ended, or returns undefined while it is still running. */
 function getExit(event: MfaMachineEvent, snapshot: MfaSnapshot): MFAFlowExit | undefined {
+    if (snapshot.status === 'error') {
+        return FLOW_EXIT.CRASHED;
+    }
     if (snapshot.status !== 'active') {
         return FLOW_EXIT.STOPPED;
     }
-    const hasReachedOutcome = snapshot.matches({[MFA_STATE.OPEN]: {[MFA_STATE.FLOW]: MFA_STATE.OUTCOME}});
-    if (!hasReachedOutcome && !snapshot.matches(MFA_STATE.CLOSING)) {
-        return undefined;
-    }
-    if (hasReachedOutcome) {
+    if (snapshot.matches({[MFA_STATE.OPEN]: {[MFA_STATE.FLOW]: MFA_STATE.OUTCOME}})) {
         return FLOW_EXIT.OUTCOME;
     }
-    // The outcome screen's button sends CLOSE_MODAL too, but by then the outcome is already reported. Before the outcome only the
-    // provider sends it, when the account changes.
-    return event.type === 'CLOSE_MODAL' ? FLOW_EXIT.ACCOUNT_CHANGED : FLOW_EXIT.CANCELLED_OFFLINE;
+    if (!snapshot.matches(MFA_STATE.CLOSING)) {
+        return undefined;
+    }
+    if (event.type === 'ACCOUNT_CHANGED') {
+        return FLOW_EXIT.ACCOUNT_CHANGED;
+    }
+    // The outcome screen's button sends CLOSE_MODAL too, but by then the outcome is already reported.
+    return event.type === 'CLOSE_MODAL' ? FLOW_EXIT.STOPPED : FLOW_EXIT.CANCELLED_OFFLINE;
 }
 
-/** The error the flow ended with. An offline cancel skips the outcome, so the machine stores no error for it. */
-function getOutcomeError(context: MfaContext, exit: MFAFlowExit) {
+/**
+ * The error the flow ended with. An offline cancel skips the outcome and a crash never gets to it, so the machine stores no error for them.
+ * @param crashError The exception that stopped the machine, if one did.
+ */
+function getOutcomeError(context: MfaContext, exit: MFAFlowExit, crashError: unknown) {
     if (exit === FLOW_EXIT.OUTCOME) {
         return context.error;
+    }
+    if (exit === FLOW_EXIT.CRASHED) {
+        return createUnhandledExceptionMFAError('State machine', crashError);
     }
     return exit === FLOW_EXIT.CANCELLED_OFFLINE ? createLocalMFAError(REASON.LOCAL_ERRORS.CANCELED, 'User cancelled the MFA flow offline') : undefined;
 }
 
 /**
- * Reports the outcome of the flow. Everything it needs from the flow is read before the first await, so the next flow can't mix
- * into this one. Once another session is active the line would land in its logs, so only the interruption itself is reported.
+ * Collects everything the outcome needs while the flow ends. The scenario response's `body` can hold the card PIN or details, so
+ * only the reported fields are taken from the context and nothing else of it is kept while the end state is read.
  */
-async function reportOutcome(flow: FlowRecord, exit: MFAFlowExit, lastStep: FlowStep): Promise<void> {
-    if (exit === FLOW_EXIT.ACCOUNT_CHANGED || getSessionChangeExit(flow)) {
-        trackMFAFlowSessionChange(exit);
-        return;
-    }
-    const {accountID, startState, context} = flow;
-    const error = getOutcomeError(context, exit);
-    const outcome: MFAFlowOutcome = {
+function createOutcome(flow: FlowRecord, {context, error: crashError}: MfaSnapshot, exit: MFAFlowOutcome['exit'], lastStep: FlowStep): MFAFlowOutcome {
+    const {scenarioResponse} = context;
+    const error = getOutcomeError(context, exit, crashError);
+    return {
         exit,
-        isSuccessful: exit === FLOW_EXIT.OUTCOME && error === undefined,
         scenario: flow.scenarioName,
-        scenarioResponse: context.scenarioResponse,
+        scenarioResponse: scenarioResponse && {httpStatusCode: scenarioResponse.httpStatusCode, reason: scenarioResponse.reason, message: scenarioResponse.message},
         error,
         authenticationMethod: context.authenticationMethod?.name,
-        isAuthorizationComplete: context.scenarioResponse !== undefined,
         softPromptApproved: context.softPromptApproved,
         recoveryAttempts: context.recoveryAttempts,
         ...summarizeHistory(flow.history, lastStep, error),
-        startState,
+        startState: flow.startState,
     };
+}
 
+/** Adds the end state to the outcome and reports it, unless the session changed while the end state was read. */
+async function reportOutcome(flow: FlowRecord, outcome: MFAFlowOutcome): Promise<void> {
     // A failed read must not cost the outcome, so it only leaves the end state out.
-    const endState = await captureRegistrationState(accountID).catch(() => undefined);
+    const endState = await captureRegistrationState(flow.accountID).catch(() => undefined);
     const sessionChangeExit = getSessionChangeExit(flow);
     if (sessionChangeExit) {
         trackMFAFlowSessionChange(sessionChangeExit);
@@ -246,18 +251,19 @@ function createFlowRecorder() {
         const snapshot = inspectionEvent.snapshot as MfaSnapshot;
 
         try {
-            // The machine learns the network status only after INIT, so the start reads it from the source.
-            const isOfflineAtStart = event.type === 'INIT' && !flow ? getIsOffline() : undefined;
-            if (event.type === 'INIT' && isOfflineAtStart !== undefined) {
-                flow = createFlowRecord(event, snapshot.context);
+            let isOfflineAtStart: boolean | undefined;
+            if (event.type === 'INIT' && !flow) {
+                // The machine learns the network status only after INIT, so the start reads it from the source.
+                isOfflineAtStart = getIsOffline();
+                flow = createFlowRecord(event);
                 trackMFAFlowStart({scenario: flow.scenarioName, isOffline: isOfflineAtStart, registrationState: flow.startState});
             }
             if (!flow) {
                 return;
             }
             const lastStep = flow.history.position.step;
-            // The app closes the flow only some time after the session changed, and until then answers meant for the previous
-            // account still arrive. The flow is over for telemetry, so none of them is recorded.
+
+            // Answers meant for the previous account can still arrive before the app closes the flow, so they aren't recorded.
             const sessionChangeExit = getSessionChangeExit(flow);
             if (!sessionChangeExit) {
                 flow = recordTransition(flow, getFlowTransition(event, snapshot, flow.history.position, isOfflineAtStart), snapshot.context);
@@ -266,7 +272,12 @@ function createFlowRecorder() {
             if (exit && !flow.isOutcomeReported) {
                 // Set before reporting, so a failed report can't turn into a second outcome.
                 flow = {...flow, isOutcomeReported: true};
-                reportOutcome(flow, exit, lastStep).catch(flow.reportFailure);
+                // Once another session is active the outcome would land in its logs, so only the interruption itself is reported.
+                if (sessionChangeExit || exit === FLOW_EXIT.ACCOUNT_CHANGED) {
+                    trackMFAFlowSessionChange(exit);
+                } else {
+                    reportOutcome(flow, createOutcome(flow, snapshot, exit, lastStep)).catch(flow.reportFailure);
+                }
             }
         } catch (error) {
             const reportFailure = flow?.reportFailure ?? reportRecorderFailure;

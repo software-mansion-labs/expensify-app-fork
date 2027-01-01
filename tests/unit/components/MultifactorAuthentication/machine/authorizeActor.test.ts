@@ -1,7 +1,6 @@
 import type * as BiometricsOperations from '@components/MultifactorAuthentication/biometrics/operations';
 import createActors from '@components/MultifactorAuthentication/machine/mfaActors';
 import type {AuthorizeInput, ExecuteScenarioActionInput} from '@components/MultifactorAuthentication/machine/types';
-import type * as BreadcrumbsModule from '@components/MultifactorAuthentication/observability/breadcrumbs';
 
 import {createLocalMFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
 
@@ -43,18 +42,6 @@ jest.mock('@userActions/MultifactorAuthentication', () => ({
     ...jest.requireActual<typeof MultifactorAuthenticationActions>('@userActions/MultifactorAuthentication'),
     requestAuthorizationChallenge: jest.fn(),
 }));
-
-const mockAddMFABreadcrumb = jest.fn();
-
-jest.mock('@components/MultifactorAuthentication/observability/breadcrumbs', () => {
-    const actual = jest.requireActual<typeof BreadcrumbsModule>('@components/MultifactorAuthentication/observability/breadcrumbs');
-    return {
-        __esModule: true,
-        ...actual,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-        default: (...args: Parameters<typeof BreadcrumbsModule.default>) => mockAddMFABreadcrumb(...args),
-    };
-});
 
 const requestAuthorizationChallengeMock = jest.mocked(requestAuthorizationChallenge);
 
@@ -196,6 +183,7 @@ describe('authorize actor', () => {
     });
 
     it.each(EXPECTED_CREDENTIAL_FAILURES_REQUIRING_LOCAL_DELETION)('clears the local credential and preserves the exact reason for the local credential failure "%s"', async (reason) => {
+        mockDeleteLocalCredentials.mockResolvedValueOnce(true);
         const recoverableError = createLocalMFAError(reason, 'Recoverable authorization failure');
         mockAuthorize.mockResolvedValue({success: false, error: recoverableError});
 
@@ -203,18 +191,31 @@ describe('authorize actor', () => {
 
         expect(mockDeleteLocalCredentials).toHaveBeenCalledTimes(1);
         expect(mockDeleteLocalCredentials).toHaveBeenCalledWith(MFA_TEST_ACCOUNT_ID, expect.any(AbortSignal));
-        expect(snapshot.output).toEqual({success: false, error: recoverableError});
+        expect(snapshot.output).toEqual({success: false, error: recoverableError, hasClearedLocalKey: true});
+    });
+
+    it('says that the local credential is still there when clearing it failed', async () => {
+        // Given an unusable local credential that can't be deleted either
+        const recoverableError = createLocalMFAError(REASON.LOCAL_ERRORS.HSM.KEY_NOT_FOUND, 'Recoverable authorization failure');
+        mockAuthorize.mockResolvedValue({success: false, error: recoverableError});
+        mockDeleteLocalCredentials.mockResolvedValueOnce(false);
+
+        // When the authorize actor runs
+        const snapshot = await runAuthorizeActor();
+
+        // Then telemetry doesn't claim the key is gone, because the next flow will find it again
+        expect(snapshot.output).toEqual({success: false, error: recoverableError, hasClearedLocalKey: false});
     });
 
     it('stays active until the credential cleanup resolves, so the deletion cannot be skipped by its own abort check', async () => {
         const recoverableError = createLocalMFAError(REASON.LOCAL_ERRORS.HSM.NO_MATCHING_LOCAL_CREDENTIAL, 'No matching local credential');
         mockAuthorize.mockResolvedValue({success: false, error: recoverableError});
-        let resolveDeletion = () => {};
+        let resolveDeletion: (hasDeleted: boolean) => void = () => {};
         // `mockImplementationOnce`: `clearAllMocks` resets calls but not implementations, so a pending
         // promise left behind here would hang every later test.
         mockDeleteLocalCredentials.mockImplementationOnce(
             () =>
-                new Promise<void>((resolve) => {
+                new Promise<boolean>((resolve) => {
                     resolveDeletion = resolve;
                 }),
         );
@@ -227,9 +228,9 @@ describe('authorize actor', () => {
         expect(mockDeleteLocalCredentials).toHaveBeenCalledTimes(1);
         expect(actorRef.getSnapshot().status).toBe('active');
 
-        resolveDeletion();
+        resolveDeletion(true);
         await waitFor(actorRef, (snapshot) => snapshot.status !== 'active');
-        expect(actorRef.getSnapshot().output).toEqual({success: false, error: recoverableError});
+        expect(actorRef.getSnapshot().output).toEqual({success: false, error: recoverableError, hasClearedLocalKey: true});
     });
 
     it('does not delete credentials when a recoverable failure resolves after the flow was cancelled', async () => {
@@ -287,15 +288,6 @@ describe('authorize actor', () => {
 
         // Then it returns the signature and method, which the scenario action step needs to send the backend request
         expect(snapshot.output).toEqual({success: true, signedChallenge: MFA_TEST_SIGNED_CHALLENGE, authenticationMethod: MFA_TEST_AUTH_METHOD});
-    });
-
-    it('records a breadcrumb once the challenge arrives', async () => {
-        // Given the challenge request and ceremony both succeed
-        // When the authorize actor runs
-        await runAuthorizeActor();
-
-        // Then it is the actor's only breadcrumb, since the flow recorder sees everything but the moment between the challenge and the ceremony
-        expect(mockAddMFABreadcrumb.mock.calls).toEqual([['Signing challenge received']]);
     });
 });
 

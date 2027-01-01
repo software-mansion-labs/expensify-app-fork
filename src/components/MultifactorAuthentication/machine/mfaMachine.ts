@@ -61,6 +61,9 @@ function getOnCancel(context: MfaContext): CancelScenarioInput['onCancel'] {
 
 /** Input of the `cancelScenario` actor, invoked the same way by `cancelling` and `cancellingInFlight`. */
 function getCancelScenarioInput({context}: {context: MfaContext}): CancelScenarioInput {
+    if (context.accountID === undefined) {
+        throw new Error('MFA account must be initialized before cancelling the scenario');
+    }
     return {onCancel: getOnCancel(context), payload: context.payload, accountID: context.accountID};
 }
 
@@ -378,6 +381,7 @@ const MFAMachine = setup({
         [MFA_STATE.OPEN]: {
             type: 'parallel',
             on: {
+                ACCOUNT_CHANGED: MFA_STATE.CLOSING,
                 CLOSE_MODAL: MFA_STATE.CLOSING,
             },
             states: {
@@ -869,8 +873,8 @@ const MFAMachine = setup({
                                         id: 'finalizeOutcome',
                                         src: 'finalizeOutcome',
                                         input: ({context}) => {
-                                            if (context.scenario === undefined) {
-                                                throw new Error('MFA scenario must be initialized before finalizing the outcome');
+                                            if (context.scenario === undefined || context.accountID === undefined) {
+                                                throw new Error('MFA account and scenario must be initialized before finalizing the outcome');
                                             }
                                             return {
                                                 callback: context.scenario.callback,

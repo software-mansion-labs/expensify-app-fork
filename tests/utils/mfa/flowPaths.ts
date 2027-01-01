@@ -116,7 +116,7 @@ const RESEND_PAUSE_OVER_EVENT = {type: `${DELAYED_EVENT_PREFIX}.retryDelay.${MFA
 const DRIVING_JOURNEYS: DrivingJourney[] = [
     {
         description: 'the teardown journey ends back in the closed state',
-        events: [createInitEvent(), {type: 'CLOSE_MODAL'}, {type: 'MODAL_CLOSED'}],
+        events: [createInitEvent(), {type: 'ACCOUNT_CHANGED'}, {type: 'MODAL_CLOSED'}],
         endState: MFA_STATE.CLOSED,
     },
     // A completed flow returns to the initial state, so no generated path ever starts a second flow.
@@ -125,7 +125,7 @@ const DRIVING_JOURNEYS: DrivingJourney[] = [
     // second INIT pins the device-check state that a freshly started flow waits in.
     {
         description: 'the re-entry journey starts a second flow after a full teardown',
-        events: [createInitEvent(), {type: 'CLOSE_MODAL'}, {type: 'MODAL_CLOSED'}, createInitEvent()],
+        events: [createInitEvent(), {type: 'ACCOUNT_CHANGED'}, {type: 'MODAL_CLOSED'}, createInitEvent()],
         endState: `${MFA_STATE.OPEN}.${MFA_STATE.FLOW}.${MFA_STATE.PREPARING}.${MFA_STATE.VALIDATING_DEVICE}`,
     },
     // A resend is a self-transition, and a self-transition never lies on a shortest path, so only
@@ -570,6 +570,7 @@ type MfaActorEventFixtures = {
  */
 const MFA_GRAPH_EVENT_FIXTURES = {
     INIT: [createInitEvent()],
+    ACCOUNT_CHANGED: [{type: 'ACCOUNT_CHANGED'}],
     CLOSE_MODAL: [{type: 'CLOSE_MODAL'}],
     MODAL_CLOSED: [{type: 'MODAL_CLOSED'}],
     SOFT_PROMPT_APPROVED: [{type: 'SOFT_PROMPT_APPROVED'}],

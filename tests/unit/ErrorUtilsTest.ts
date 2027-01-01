@@ -248,4 +248,42 @@ describe('ErrorUtils', () => {
             expect(codes).toEqual([undefined, undefined]);
         });
     });
+
+    describe('getStackFrames', () => {
+        const createErrorWithStack = (message: string, stack: string) => Object.assign(new Error(message), {stack});
+
+        it.each([
+            {engine: 'Hermes and V8', frames: ['at signChallenge (app:///main.jsbundle:1:200)', 'at app:///main.jsbundle:1:300'], getStack: (message: string) => `Error: ${message}\n`},
+            {engine: 'JavaScriptCore and Firefox', frames: ['signChallenge@https://new.expensify.com/main.js:1:200', '@https://new.expensify.com/main.js:1:300'], getStack: () => ''},
+        ])('keeps the frames of $engine and drops the message', ({frames, getStack}) => {
+            // Given an exception whose message spans several lines, one of which looks like a frame
+            const message = 'private-marker\nat private-marker:1:2';
+            const error = createErrorWithStack(message, `${getStack(message)}${frames.join('\n')}`);
+
+            // When its stack is prepared for the logs
+            const result = ErrorUtils.getStackFrames(error);
+
+            // Then only the places in the code are left, because the message can hold user data
+            expect(result).toBe(frames.join('\n'));
+        });
+
+        it('keeps only the frames closest to the exception', () => {
+            // Given a deep stack
+            const frames = Array.from({length: 20}, (_, index) => `at fn${index} (main.js:1:${index})`);
+
+            // When its stack is prepared for the logs
+            const result = ErrorUtils.getStackFrames(createErrorWithStack('failed', ['Error: failed', ...frames].join('\n')));
+
+            // Then the top ones stay, because they say where it was thrown and the rest would only make the line long
+            expect(result).toBe(frames.slice(0, 5).join('\n'));
+        });
+
+        it('returns nothing when there are no frames', () => {
+            // Given a thrown value that isn't an error, and an error whose stack is only its message
+            // When their stacks are prepared for the logs
+            // Then neither is reported, because the text could hold user data
+            expect(ErrorUtils.getStackFrames('private-marker')).toBeUndefined();
+            expect(ErrorUtils.getStackFrames(createErrorWithStack('private-marker', 'Error: private-marker'))).toBeUndefined();
+        });
+    });
 });

@@ -78,7 +78,7 @@ type MultifactorAuthenticationCallbackInput = {
     isCancelConfirmed: boolean;
 
     /** The account that started the flow. Another one can be active by the time the callback runs. */
-    accountID: number | undefined;
+    accountID: number;
 };
 
 /**

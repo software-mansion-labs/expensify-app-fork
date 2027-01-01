@@ -43,7 +43,7 @@ function MultifactorAuthenticationContextProvider({children}: MultifactorAuthent
             return;
         }
 
-        send({type: 'CLOSE_MODAL'});
+        send({type: 'ACCOUNT_CHANGED'});
     }, [accountID, send, state.accountID, state.modalState]);
 
     /**

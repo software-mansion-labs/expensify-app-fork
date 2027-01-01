@@ -183,6 +183,33 @@ describe('denyTransaction', () => {
         expect(result.reason).toBe(REASON.FLOW_OUTCOMES.TRANSACTION_DENIED);
     });
 
+    it.each([
+        {description: 'another account signed in', accountID: SECOND_ACCOUNT_ID},
+        {description: 'the user signed out', accountID: undefined},
+    ])('does not re-send the deny when $description while it waited for the network', async ({accountID}) => {
+        // Given the device is offline when the deny's answer is lost
+        let notifyNetworkChange: (() => void) | undefined;
+        jest.mocked(subscribe).mockImplementationOnce((callback) => {
+            notifyNetworkChange = callback;
+            return () => {};
+        });
+        jest.mocked(getIsOffline).mockReturnValue(true);
+        makeRequestMock.mockResolvedValueOnce(LOST);
+        const resultPromise = denyTransaction({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
+        await jest.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+
+        // When the session changes before the device is back online
+        jest.mocked(getCurrentUserAccountID).mockReturnValue(accountID);
+        jest.mocked(getIsOffline).mockReturnValue(false);
+        notifyNetworkChange?.();
+
+        // Then nothing goes out, because the request would carry the new session and not the one that denied
+        const result = await resultPromise;
+        expect(makeRequestMock).toHaveBeenCalledTimes(1);
+        expect(result.reason).toBe(REASON.LOCAL_ERRORS.NO_RESPONSE);
+        expect(getLostDenyLogs()).toEqual([['[MFA] Deny answer lost', true, {mfa: {isResent: false, hasTimedOut: false, reason: REASON.LOCAL_ERRORS.NO_RESPONSE}}]]);
+    });
+
     describe('past the re-send window', () => {
         it('gives up on the re-send once the re-send window passes', async () => {
             // Given the device is offline when the deny's answer is lost
@@ -453,12 +480,14 @@ describe('the log of a lost deny answer', () => {
     });
 
     it.each([
-        {description: 'a deny that is sent again', deny: denyTransaction, isResent: true},
-        {description: 'a deny sent in the background', deny: fireAndForgetDenyTransaction, isResent: false},
-    ])('leaves out the transaction of $description when the session changed', async ({deny, isResent}) => {
+        {description: 'a deny that was already sent again', deny: denyTransaction, sentForMs: CONST.MULTIFACTOR_AUTHENTICATION.DENY_REQUEST_TIMEOUT_MS + RETRY_DELAY_MS, isResent: true},
+        {description: 'a deny that would be sent again', deny: denyTransaction, sentForMs: 0, isResent: false},
+        {description: 'a deny sent in the background', deny: fireAndForgetDenyTransaction, sentForMs: 0, isResent: false},
+    ])('leaves out the transaction of $description when the session changed', async ({deny, sentForMs, isResent}) => {
         // Given a deny that gets no answer
         makeRequestMock.mockReturnValue(HANGING);
         const denyPromise = deny({transactionID: TRANSACTION_ID}, FIRST_ACCOUNT_ID);
+        await jest.advanceTimersByTimeAsync(sentForMs);
 
         // When another session becomes active before the deny is given up on
         jest.mocked(getCurrentUserAccountID).mockReturnValue(SECOND_ACCOUNT_ID);

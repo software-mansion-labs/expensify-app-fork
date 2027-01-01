@@ -205,11 +205,12 @@ async function authorize(params: AuthorizeOperationParams): Promise<AuthorizeOpe
 }
 
 /** Clears the account's local passkey list and resolves once the Onyx write finishes. */
-async function deleteLocalCredentials(accountID: number, signal?: AbortSignal): Promise<void> {
+async function deleteLocalCredentials(accountID: number, signal?: AbortSignal): Promise<boolean> {
     if (signal?.aborted) {
-        return;
+        return false;
     }
     await deleteLocalPasskeyCredentials(String(accountID));
+    return true;
 }
 
 export {areLocalCredentialsKnownToServer, authorize, createCredential, deleteLocalCredentials, deviceVerificationType, deviceCheckFailureReason, doesDeviceSupportAuthenticationMethod};

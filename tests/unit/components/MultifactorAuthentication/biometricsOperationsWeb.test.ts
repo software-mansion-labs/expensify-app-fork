@@ -354,6 +354,24 @@ describe('biometrics operations (web)', () => {
             expect(storedCredentials ?? []).toEqual([]);
         });
 
+        it('tells a passkey that is already stored from a failed write', async () => {
+            // Given an authenticator that returns a passkey this device already has and the server knows
+            const rawId = bytesToArrayBuffer([70, 80, 90]);
+            const existingCredential = {id: arrayBufferToBase64URL(rawId), type: CONST.PASSKEY_CREDENTIAL_TYPE};
+            await Onyx.set(getPasskeyOnyxKey(String(ACCOUNT_ID)), [existingCredential]);
+            await Onyx.merge(ONYXKEYS.ACCOUNT, {multifactorAuthenticationPublicKeyIDs: [existingCredential.id]});
+            mockCreatePasskeyCredential.mockResolvedValue(buildFakeAttestationCredential(rawId, buildFakeAttestationResponse()));
+
+            // When the credential is created
+            const result = await createCredential({accountID: ACCOUNT_ID, registrationChallenge: REGISTRATION_CHALLENGE, signal: TEST_SIGNAL});
+
+            // Then the error names the duplicate, because a failed write has the same reason and needs a different fix
+            expect(result).toEqual({
+                success: false,
+                error: {reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.LOCAL_CREDENTIAL_UPDATE_FAILED, message: 'DuplicatePasskeyError'},
+            });
+        });
+
         it('passes the abort signal through to the ceremony, so cancelling the flow can close the passkey dialog', async () => {
             const controller = new AbortController();
             mockCreatePasskeyCredential.mockResolvedValue(buildFakeAttestationCredential(bytesToArrayBuffer([1, 2, 3]), buildFakeAttestationResponse()));
@@ -519,7 +537,7 @@ describe('biometrics operations (web)', () => {
         it('clears the local passkey list for the account', async () => {
             await Onyx.set(getPasskeyOnyxKey(String(ACCOUNT_ID)), [{id: LOCAL_PASSKEY_ID, type: CONST.PASSKEY_CREDENTIAL_TYPE}]);
 
-            await deleteLocalCredentials(ACCOUNT_ID);
+            await expect(deleteLocalCredentials(ACCOUNT_ID)).resolves.toBe(true);
 
             await waitForBatchedUpdates();
             const storedCredentials = await getOnyxValue(getPasskeyOnyxKey(String(ACCOUNT_ID)));
@@ -532,7 +550,7 @@ describe('biometrics operations (web)', () => {
             const controller = new AbortController();
             controller.abort();
 
-            await deleteLocalCredentials(ACCOUNT_ID, controller.signal);
+            await expect(deleteLocalCredentials(ACCOUNT_ID, controller.signal)).resolves.toBe(false);
             await waitForBatchedUpdates();
 
             expect(await getOnyxValue(getPasskeyOnyxKey(String(ACCOUNT_ID)))).toEqual(credentials);

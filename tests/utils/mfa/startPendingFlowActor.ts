@@ -55,7 +55,7 @@ const PENDING_ACTORS = {
     watchNetwork: fromCallback(() => {}),
 };
 
-// The actions that reach outside the machine. Everything that only updates the context or reports telemetry stays real.
+// The actions that reach outside the machine. Everything that only updates the context stays real.
 const SILENCED_ACTIONS = {
     navigateToSuccessOutcome: () => {},
     navigateToFailureOutcome: () => {},

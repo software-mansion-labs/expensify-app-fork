@@ -7,6 +7,7 @@ import {getPaymentMethods} from '@libs/actions/PaymentMethods';
 import refreshCardWalletStatus from '@libs/actions/refreshCardWalletStatus';
 import getPlatform from '@libs/getPlatform';
 import {isSignedChallengeFailure} from '@libs/MultifactorAuthentication/shared/helpers';
+import {describeException} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import Navigation from '@libs/Navigation/Navigation';
 import {handleAddCardToWallet} from '@libs/Wallet';
 import WalletProvisioningError from '@libs/Wallet/WalletProvisioningError';
@@ -87,12 +88,12 @@ export default {
                     failureSource: error.response.failureSource ?? CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.BACKEND,
                 };
             }
-            // Native exceptions can contain card data. Only the wallet failure reason and its source are exposed.
+            // The text of a native exception can contain card data, so only its name and code are exposed.
             const isAborted = context?.signal.aborted;
             return {
                 httpStatusCode: undefined,
                 reason: getFailureReason('error', isAborted),
-                message: undefined,
+                message: isAborted ? undefined : describeException(error),
                 ...(isAborted ? {} : {failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NATIVE_EXCEPTION}),
             };
         }

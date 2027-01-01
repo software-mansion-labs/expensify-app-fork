@@ -2,10 +2,13 @@ import type {MfaMachineEvent} from '@components/MultifactorAuthentication/machin
 import createActors from '@components/MultifactorAuthentication/machine/mfaActors';
 import createFlowRecorder from '@components/MultifactorAuthentication/observability/createFlowRecorder';
 
+import {getCurrentUserAccountID} from '@libs/CurrentUserStore';
+
 import CONST from '@src/CONST';
 
 import type * as SentryModule from '@sentry/react-native';
 
+import {MFA_TEST_ACCOUNT_ID} from 'tests/utils/mfa/flowFixtures';
 import {getDrivingJourneyPaths, getMfaShortestPaths} from 'tests/utils/mfa/flowPaths';
 import formatForSecretSearch from 'tests/utils/mfa/formatForSecretSearch';
 import replayFlowPath from 'tests/utils/mfa/replayFlowPath';
@@ -14,17 +17,25 @@ import waitForBatchedUpdates from 'tests/utils/waitForBatchedUpdates';
 jest.mock('@sentry/react-native', () => ({
     ...jest.requireActual<typeof SentryModule>('@sentry/react-native'),
     addBreadcrumb: jest.fn(),
+    captureException: jest.fn(),
     captureMessage: jest.fn(),
 }));
 jest.mock('@libs/Log', () => ({__esModule: true, default: {info: jest.fn(), warn: jest.fn(), hmmm: jest.fn(), alert: jest.fn()}}));
+// The recorder reports a flow in full only while the account that started it is signed in.
+jest.mock('@libs/CurrentUserStore', () => ({getCurrentUserAccountID: jest.fn(), getCurrentUserEmail: jest.fn()}));
 // The outcome telemetry reads this at the end of the flow. Its values don't matter here, only that the outcome is reported.
 jest.mock('@components/MultifactorAuthentication/biometrics/captureRegistrationState', () => ({
     __esModule: true,
     default: () => Promise.resolve({hasServerCredentials: false, hasLocalCredentials: false, hasEverAcceptedSoftPrompt: false}),
 }));
 
-const {addBreadcrumb: mockAddBreadcrumb, captureMessage: mockCaptureMessage} = jest.requireMock<{
+const {
+    addBreadcrumb: mockAddBreadcrumb,
+    captureException: mockCaptureException,
+    captureMessage: mockCaptureMessage,
+} = jest.requireMock<{
     addBreadcrumb: jest.Mock<void, [{message: string; data?: {event?: string}}]>;
+    captureException: jest.Mock;
     captureMessage: jest.Mock;
 }>('@sentry/react-native');
 const mockLog = jest.requireMock<{default: Record<'info' | 'warn' | 'hmmm' | 'alert', jest.Mock<void, [message: string, ...parameters: unknown[]]>>}>('@libs/Log').default;
@@ -36,6 +47,7 @@ type ReplayedActor = ReturnType<typeof replayFlowPath>;
 
 const INTERRUPTIONS = [
     {description: 'the app closes the modal', endFlow: (actor: ReplayedActor) => actor.send({type: 'CLOSE_MODAL'})},
+    {description: 'the account changes', endFlow: (actor: ReplayedActor) => actor.send({type: 'ACCOUNT_CHANGED'})},
     {description: 'the actor stops', endFlow: (actor: ReplayedActor) => actor.stop()},
 ];
 
@@ -108,6 +120,7 @@ function addSecrets(event: MfaMachineEvent): MfaMachineEvent {
 describe('MFA flow telemetry invariants', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        jest.mocked(getCurrentUserAccountID).mockReturnValue(MFA_TEST_ACCOUNT_ID);
     });
 
     it.each(INTERRUPTIONS)('reports one start and one outcome for every flow when $description', async ({endFlow}) => {
@@ -120,13 +133,18 @@ describe('MFA flow telemetry invariants', () => {
             // When the flow is cut short where its path leaves it
             const actor = replayFlowPath(path, {inspect: createFlowRecorder()});
             endFlow(actor);
+            await waitForBatchedUpdates();
+            const outcomesBeforeStop = countLogLines(/^\[MFA\] MFA Flow (Success|Error)/);
+            // Stopping reports any flow that is still open, so the outcomes are also counted before it. Otherwise it would hide a missing one.
             actor.stop();
             await waitForBatchedUpdates();
 
             const starts = countLogLines(/^\[MFA\] Flow started$/);
             const outcomes = countLogLines(/^\[MFA\] MFA Flow (Success|Error)/);
-            if (starts !== acceptedInits || outcomes !== acceptedInits) {
-                wrongPaths.push(`${path.steps.map(({event}) => event.type).join(', ')}: ${acceptedInits} flows, ${starts} starts, ${outcomes} outcomes`);
+            if (starts !== acceptedInits || outcomesBeforeStop !== acceptedInits || outcomes !== acceptedInits) {
+                wrongPaths.push(
+                    `${path.steps.map(({event}) => event.type).join(', ')}: ${acceptedInits} flows, ${starts} starts, ${outcomesBeforeStop} outcomes before the stop, ${outcomes} in total`,
+                );
             }
         }
 
@@ -182,7 +200,7 @@ describe('MFA flow telemetry invariants', () => {
         expect(mockAddBreadcrumb).toHaveBeenCalled();
 
         // And none of them left the app, because logs and Sentry are readable by people who must not see them
-        const reported = [mockAddBreadcrumb, mockCaptureMessage, ...Object.values(mockLog)].map((mock): unknown => mock.mock.calls);
+        const reported = [mockAddBreadcrumb, mockCaptureException, mockCaptureMessage, ...Object.values(mockLog)].map((mock): unknown => mock.mock.calls);
         expect(findSecrets(reported)).toEqual([]);
     });
 });

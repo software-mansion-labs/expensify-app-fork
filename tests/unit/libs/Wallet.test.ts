@@ -222,8 +222,12 @@ describe('Wallet platform provisioning', () => {
 
         // Then a normalized failure replaces raw transport details.
         await expect(pending).rejects.toMatchObject({response: {reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE}});
-        // And it isn't marked as a lost answer, because the API resolves those and an exception is a bug
-        await expect(pending).rejects.not.toHaveProperty('response.failureSource');
+        // And it has its own source, because the API resolves lost answers and the backend didn't refuse anything
+        await expect(pending).rejects.toMatchObject({
+            // The log line of a failed Android wallet is built from the error's own message, and outside MFA nothing else names the exception.
+            message: 'CreateDigitalWallet threw: Error',
+            response: {message: 'CreateDigitalWallet threw: Error', failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.REQUEST_EXCEPTION},
+        });
         expect(mockRequest).toHaveBeenCalledTimes(1);
         expect(mockGoogle).not.toHaveBeenCalled();
     });
@@ -258,6 +262,28 @@ describe('Wallet platform provisioning', () => {
 
         // Then a fresh user authentication is required and no second request is sent.
         await expect(pending).rejects.toThrow('fresh authentication');
+        // And the failure says it was our own rejection, so it isn't counted as an exception of the native wallet.
+        await expect(pending).rejects.toMatchObject({response: {failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.FRESH_AUTHENTICATION_REQUIRED}});
+        expect(mockRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports a second iOS issuer callback of a canceled flow as canceled', async () => {
+        // Given the user left the flow after the first provisioning request succeeded.
+        const controller = new AbortController();
+        mockRequest.mockResolvedValue(createMock<APIResponse>({jsonCode: 200, ...iosPayload}));
+        mockApple.mockImplementation(async (_data, issuer) => {
+            await issuer('first', 'signature', [], 'phone');
+            controller.abort();
+            await issuer('second', 'signature', [], 'phone');
+            return {status: 'success'};
+        });
+
+        // When Apple's Try Again asks for the payload again.
+        const failure: unknown = await addIOS(card, 'Jane', 'Card', {authentication, signal: controller.signal}).catch((error: unknown) => error);
+
+        // Then it isn't a provisioning failure, which the scenario would report as an error of the wallet.
+        expect(failure).toBeInstanceOf(Error);
+        expect(failure).not.toBeInstanceOf(WalletProvisioningError);
         expect(mockRequest).toHaveBeenCalledTimes(1);
     });
 
@@ -580,7 +606,7 @@ describe('Android Unified Push Provisioning', () => {
         });
 
         it('retries the Google OPC request once with the same token after a 503', async () => {
-            // Given a token from the verified call and one 503, which side-effect requests resolve as UNABLE_TO_RETRY
+            // Given a token from the verified call and one 503, which side-effect requests resolve with no response at all
             mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...androidPayloadWithToken}));
             const handlerPromise = new Promise<NonNullable<Parameters<typeof addCardToGoogleWallet>[1]>>((resolve) => {
                 mockGoogle.mockImplementationOnce((_cardData, handler) => {
@@ -590,7 +616,7 @@ describe('Android Unified Push Provisioning', () => {
             });
             addAndroid(card, 'Jane', 'Card', {authentication, isUnifiedPushProvisioningEnabled: true});
             const handler = await handlerPromise;
-            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: CONST.JSON_CODE.UNABLE_TO_RETRY}));
+            mockRequest.mockResolvedValueOnce(undefined);
             mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...credentials}));
 
             // When Google asks for the Google OPC
@@ -648,7 +674,8 @@ describe('Android Unified Push Provisioning', () => {
             expect(failure).toHaveProperty('response', {
                 httpStatusCode: 0,
                 reason: CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNHANDLED_API_RESPONSE,
-                message: undefined,
+                message: 'CreateDigitalWallet threw: TypeError',
+                failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.REQUEST_EXCEPTION,
             });
             expect(String(failure)).not.toContain('private-marker');
         });
@@ -656,13 +683,28 @@ describe('Android Unified Push Provisioning', () => {
         it('says the answer was lost when the credentials request and its retry got none', async () => {
             // Given a verified UK/EU attempt whose second request fails on the way twice
             mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
-            mockRequest.mockResolvedValue(createMock<APIResponse>({jsonCode: CONST.JSON_CODE.UNABLE_TO_RETRY}));
+            mockRequest.mockResolvedValue(undefined);
             mockGoogleAskingForCredentials(() => Promise.resolve('error'));
 
             // When Google ends the attempt because it got no credentials
             const failure: unknown = await addAndroid(card, 'Jane', 'Card', options).catch((error: unknown) => error);
 
             // Then the failure isn't reported as a refusal of the backend, which never answered
+            expect(mockRequest).toHaveBeenCalledTimes(3);
+            expect(failure).toHaveProperty('response.failureSource', CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NO_RESPONSE);
+        });
+
+        it('says the answer was lost when the retry finds the token already used', async () => {
+            // Given a verified UK/EU attempt whose second request reached the backend, but its answer got lost on the way back
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            mockRequest.mockResolvedValueOnce(undefined);
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 401, message: '401 Invalid or expired Google Wallet approval'}));
+            mockGoogleAskingForCredentials(() => Promise.resolve('error'));
+
+            // When the retry is refused, because the token works only once
+            const failure: unknown = await addAndroid(card, 'Jane', 'Card', options).catch((error: unknown) => error);
+
+            // Then the lost answer is reported, since it is what made the attempt fail and the refusal only follows from it
             expect(mockRequest).toHaveBeenCalledTimes(3);
             expect(failure).toHaveProperty('response.failureSource', CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.NO_RESPONSE);
         });

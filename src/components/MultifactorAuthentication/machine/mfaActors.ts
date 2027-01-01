@@ -1,13 +1,12 @@
 import captureRegistrationState from '@components/MultifactorAuthentication/biometrics/captureRegistrationState';
 import checkDeviceEligibility from '@components/MultifactorAuthentication/biometrics/checkDeviceEligibility';
 import {authorize, createCredential, deleteLocalCredentials} from '@components/MultifactorAuthentication/biometrics/operations';
-import addMFABreadcrumb from '@components/MultifactorAuthentication/observability/breadcrumbs';
 
 import {getErrorNameAndCode} from '@libs/ErrorUtils';
 import {isHttpSuccess} from '@libs/MultifactorAuthentication/shared/helpers';
 import type {MFAResult} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import {createCanceledMFAResult, createLocalMFAError, createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
-import type {MultifactorAuthenticationCallbackInput, MultifactorAuthenticationCallbackResponse} from '@libs/MultifactorAuthentication/shared/types';
+import type {MultifactorAuthenticationCallbackInput} from '@libs/MultifactorAuthentication/shared/types';
 
 import {requestAuthorizationChallenge, requestRegistrationChallenge} from '@userActions/MultifactorAuthentication';
 import {processRegistration} from '@userActions/MultifactorAuthentication/processing';
@@ -88,8 +87,6 @@ const authorizeActor = fromPromise<AuthorizeOutput, AuthorizeInput>(async ({inpu
     if (!isHttpSuccess(httpStatusCode) || !challenge) {
         return {success: false, error: createMFAErrorFromApiResponse(httpStatusCode, reason, message)};
     }
-    // The challenge and the ceremony share this actor, so the flow recorder can't tell which of them a failure came from.
-    addMFABreadcrumb('Signing challenge received');
 
     // The flow may have been cancelled, or the cancel confirmation opened, while the challenge request was
     // in flight. Skip opening the platform dialog rather than prompting for a ceremony nobody is waiting on.
@@ -99,7 +96,8 @@ const authorizeActor = fromPromise<AuthorizeOutput, AuthorizeInput>(async ({inpu
 
     const authResult = await authorize({accountID: input.accountID, challenge, signal});
     if (!authResult.success && !signal.aborted && CONST.MULTIFACTOR_AUTHENTICATION.CREDENTIAL_FAILURES_REQUIRING_LOCAL_DELETION.has(authResult.error.reason)) {
-        await deleteLocalCredentials(input.accountID, signal);
+        const hasClearedLocalKey = await deleteLocalCredentials(input.accountID, signal);
+        return {...authResult, hasClearedLocalKey};
     }
     return authResult;
 });
@@ -151,15 +149,11 @@ const finalizeOutcomeActor = fromPromise<FinalizeOutcomeOutput, FinalizeOutcomeI
         accountID: input.accountID,
     };
 
-    let callbackResponse: MultifactorAuthenticationCallbackResponse;
     try {
-        callbackResponse = await input.callback(isSuccessful, callbackInput, input.payload);
+        return {callbackResponse: await input.callback(isSuccessful, callbackInput, input.payload)};
     } catch (error) {
-        addMFABreadcrumb('Scenario callback threw', getErrorNameAndCode(error), 'error');
-        callbackResponse = CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN;
+        return {callbackResponse: CONST.MULTIFACTOR_AUTHENTICATION.CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN, callbackError: getErrorNameAndCode(error)};
     }
-
-    return {callbackResponse};
 });
 
 /**

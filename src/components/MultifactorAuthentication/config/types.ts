@@ -120,7 +120,7 @@ type MultifactorAuthenticationScenarioBase<T extends Record<string, unknown> = E
      * `callback` then runs with `isCancelConfirmed` set, so it can skip what the cancel already did.
      * `accountID` is the account that started the flow.
      */
-    onCancel?: (payload: MultifactorAuthenticationScenarioAdditionalParams<MultifactorAuthenticationScenario> | undefined, accountID: number | undefined) => Promise<MFAError>;
+    onCancel?: (payload: MultifactorAuthenticationScenarioAdditionalParams<MultifactorAuthenticationScenario> | undefined, accountID: number) => Promise<MFAError>;
 
     /** Whether running the action twice is safe: again with a fresh challenge, or as a re-sent copy next to a first one that may still be running. */
     idempotent?: true;

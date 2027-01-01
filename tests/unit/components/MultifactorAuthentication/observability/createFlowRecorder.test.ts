@@ -3,7 +3,7 @@ import type {MfaMachineEvent} from '@components/MultifactorAuthentication/machin
 import createFlowRecorder from '@components/MultifactorAuthentication/observability/createFlowRecorder';
 
 import type {MFAError} from '@libs/MultifactorAuthentication/shared/MFAResult';
-import {createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
+import {createLocalMFAError, createMFAErrorFromApiResponse} from '@libs/MultifactorAuthentication/shared/MFAResult';
 
 import CONST from '@src/CONST';
 
@@ -32,34 +32,40 @@ import {SimulatedClock} from 'xstate';
 type LoggedData = Record<string, unknown>;
 
 const mockCaptureRegistrationState = jest.fn<Promise<MFARegistrationStateSnapshot>, [accountID: number]>();
-let mockSessionEmail: string | null;
+let mockSessionAccountID: number | undefined;
 let mockIsOffline: boolean;
 
 jest.mock('@components/MultifactorAuthentication/biometrics/captureRegistrationState', () => ({
     __esModule: true,
     default: (accountID: number) => mockCaptureRegistrationState(accountID),
 }));
-jest.mock('@libs/CurrentUserStore', () => ({getCurrentUserEmail: () => mockSessionEmail}));
+jest.mock('@libs/CurrentUserStore', () => ({getCurrentUserAccountID: () => mockSessionAccountID}));
 jest.mock('@libs/NetworkState', () => ({
     ...jest.requireActual<Record<string, unknown>>('@libs/NetworkState'),
     getIsOffline: () => mockIsOffline,
 }));
-jest.mock('@sentry/react-native', () => ({captureMessage: jest.fn(), addBreadcrumb: jest.fn()}));
+jest.mock('@sentry/react-native', () => ({captureException: jest.fn(), captureMessage: jest.fn(), addBreadcrumb: jest.fn()}));
 jest.mock('@libs/Log', () => ({__esModule: true, default: {info: jest.fn(), warn: jest.fn()}}));
 
 const mockLog = jest.requireMock<{
     default: {info: jest.Mock<void, [message: string, sendNow: boolean, parameters: {mfa: LoggedData}]>; warn: jest.Mock<void, [message: string, parameters: {mfa: LoggedData}]>};
 }>('@libs/Log').default;
 
-const {addBreadcrumb: mockAddBreadcrumb, captureMessage: mockCaptureMessage} = jest.requireMock<{
+const {
+    addBreadcrumb: mockAddBreadcrumb,
+    captureException: mockCaptureException,
+    captureMessage: mockCaptureMessage,
+} = jest.requireMock<{
     addBreadcrumb: jest.Mock<void, [{message: string; level: string; data: LoggedData}]>;
+    captureException: jest.Mock;
     captureMessage: jest.Mock;
 }>('@sentry/react-native');
 
 const {MFA_STATE, REASON, FLOW_EXIT, MAX_NETWORK_BREADCRUMBS} = CONST.MULTIFACTOR_AUTHENTICATION;
 const END_STATE: MFARegistrationStateSnapshot = {hasServerCredentials: true, hasLocalCredentials: true, hasEverAcceptedSoftPrompt: true};
-const FIRST_SESSION = 'first@example.com';
-const SECOND_SESSION = 'second@example.com';
+const SECOND_ACCOUNT_ID = MFA_TEST_ACCOUNT_ID + 1;
+// `expect.stringContaining` is typed as `any`, which can't be assigned inside a matcher object literal.
+const FRAME_IN_THIS_FILE: unknown = expect.stringContaining('createFlowRecorder.test.ts');
 
 const START_EVENTS: MfaMachineEvent[] = [
     createInitEvent(),
@@ -84,10 +90,11 @@ const SIGNED_EVENT = createActorDoneEvent('authorize', {success: true, signedCha
 const SUCCEEDED_EVENT = createActorDoneEvent('executeScenarioAction', {success: true, scenarioResponse: MFA_TEST_SCENARIO_RESPONSE});
 const FAILED_EVENT = createActorDoneEvent('executeScenarioAction', {success: false, error: MFA_TEST_SCENARIO_ACTION_ERROR});
 const CLOSE_EVENTS: MfaMachineEvent[] = [{type: 'CLOSE_MODAL'}, {type: 'MODAL_CLOSED'}];
+const ACCOUNT_CHANGED_EVENTS: MfaMachineEvent[] = [{type: 'ACCOUNT_CHANGED'}, {type: 'MODAL_CLOSED'}];
 
-/** Starts a recorded flow and sends it the given events. The steps never settle on their own. */
-function startRecordedFlow(events: MfaMachineEvent[]) {
-    const actor = startPendingFlowActor({inspect: createFlowRecorder()});
+/** Starts a recorded flow and sends it the given events. The steps never settle on their own, and the timers follow the clock. */
+function startRecordedFlow(events: MfaMachineEvent[], clock?: SimulatedClock) {
+    const actor = startPendingFlowActor({inspect: createFlowRecorder(), clock});
     const sendAll = (nextEvents: MfaMachineEvent[]) => {
         for (const event of nextEvents) {
             actor.send(event);
@@ -116,7 +123,7 @@ describe('createFlowRecorder', () => {
     beforeEach(() => {
         jest.resetAllMocks();
         mockCaptureRegistrationState.mockResolvedValue(END_STATE);
-        mockSessionEmail = FIRST_SESSION;
+        mockSessionAccountID = MFA_TEST_ACCOUNT_ID;
         mockIsOffline = false;
     });
 
@@ -216,12 +223,37 @@ describe('createFlowRecorder', () => {
             // When the outcome is reported
             await waitForBatchedUpdates();
 
-            // Then only the exception's name leaves the app, because its message can quote what the user typed
+            // Then only the exception's name and the place it was thrown in leave the app, because its message can quote what the user typed
             expect(getOutcomes()).toHaveLength(1);
-            expect(getOutcomes().at(0)?.data).toMatchObject({error: {message: 'Device check threw: TypeError'}});
+            expect(getOutcomes().at(0)?.data).toMatchObject({error: {message: 'Device check threw: TypeError', stack: FRAME_IN_THIS_FILE}});
             expect(formatForSecretSearch([mockLog.info.mock.calls, mockLog.warn.mock.calls])).not.toContain('private-marker');
 
             actor.stop();
+        });
+
+        it('reports a machine stopped by an unhandled exception as a failure that needs an issue', async () => {
+            // Given a flow in progress
+            const {actor, sendAll} = startRecordedFlow(START_EVENTS);
+            // Without an error observer XState rethrows the exception globally, which would fail the test.
+            actor.subscribe({error: () => {}});
+
+            // When the network watcher throws, which no transition handles
+            // `MfaMachineEvent` leaves this event out, because the machine has no transition for it.
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+            sendAll([{type: 'xstate.error.actor.watchNetwork', actorId: 'watchNetwork', error: new TypeError('private-marker')} as unknown as MfaMachineEvent]);
+            await waitForBatchedUpdates();
+
+            // Then it isn't mistaken for a sign-out, because the modal is stuck and only an issue would tell us
+            expect(actor.getSnapshot().status).toBe('error');
+            expect(getOutcomes()).toEqual([
+                {
+                    message: `[MFA] MFA Flow Error: ${REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION}`,
+                    data: expect.objectContaining({exit: FLOW_EXIT.CRASHED, failureClassification: 'anomalous', error: expect.objectContaining({message: 'State machine threw: TypeError'})}),
+                },
+            ]);
+            expect(mockCaptureException).toHaveBeenCalledTimes(1);
+            expect(mockCaptureMessage).not.toHaveBeenCalled();
+            expect(formatForSecretSearch([mockLog.warn.mock.calls, mockCaptureException.mock.calls, mockAddBreadcrumb.mock.calls])).not.toContain('private-marker');
         });
 
         it('reports each flow of a long-lived actor on its own', async () => {
@@ -273,17 +305,16 @@ describe('createFlowRecorder', () => {
             // When the trail is read back
             const breadcrumbs = getBreadcrumbs();
 
-            // Then it shows the whole way with the event behind each step, and only the failure stands out as an error
+            // Then it shows the way with the event behind each step, and only the failure stands out as an error. The start isn't there,
+            // because the logger already leaves `Flow started` in the trail
             const shared = {level: 'info', scenario: SCENARIO, isOffline: false};
             expect(getBreadcrumbMessages()).toEqual([
-                '[MFA] closed → validatingDevice',
                 '[MFA] validatingDevice → decidingRegistration',
                 '[MFA] decidingRegistration → signingChallenge',
                 '[MFA] signingChallenge → awaitingResult',
                 '[MFA] awaitingResult → finalizingOutcome',
             ]);
             expect(breadcrumbs).toEqual([
-                {...shared, from: MFA_STATE.CLOSED, to: MFA_STATE.VALIDATING_DEVICE, event: 'INIT'},
                 {...shared, from: MFA_STATE.VALIDATING_DEVICE, to: MFA_STATE.DECIDING_REGISTRATION, event: 'xstate.done.actor.validateDevice'},
                 {...shared, from: MFA_STATE.DECIDING_REGISTRATION, to: MFA_STATE.SIGNING_CHALLENGE, event: 'xstate.done.actor.loadRegistrationState'},
                 {...shared, from: MFA_STATE.SIGNING_CHALLENGE, to: MFA_STATE.AWAITING_RESULT, event: 'xstate.done.actor.signChallenge'},
@@ -301,16 +332,16 @@ describe('createFlowRecorder', () => {
             actor.stop();
         });
 
-        it('agrees with the start line that the flow started offline', () => {
+        it('says in the start line that the flow started offline', () => {
             // Given a device that is offline, which the machine learns only after INIT
             mockIsOffline = true;
 
             // When a flow starts
             const {actor} = startRecordedFlow([createInitEvent()]);
 
-            // Then the start line and the first breadcrumb both say so, because they describe the same moment
+            // Then the start line says so, because it is the only trace of that moment
             expect(getStarts().at(0)?.data).toMatchObject({isOffline: true});
-            expect(getBreadcrumbs()).toEqual([expect.objectContaining({event: 'INIT', isOffline: true})]);
+            expect(getBreadcrumbs()).toEqual([]);
 
             actor.stop();
         });
@@ -346,6 +377,33 @@ describe('createFlowRecorder', () => {
             actor.stop();
         });
 
+        it('says that a failed signing cleared the local key', () => {
+            // Given a flow waiting for the signature
+            const {actor, sendAll} = startRecordedFlow(START_EVENTS);
+
+            // When signing fails on an unusable key, which the actor then deletes
+            const error = createLocalMFAError(REASON.LOCAL_ERRORS.HSM.KEY_NOT_FOUND, undefined);
+            sendAll([createActorDoneEvent('authorize', {success: false, error, hasClearedLocalKey: true})]);
+
+            // Then the breadcrumb of that step says so, because nothing else explains why the key is gone
+            expect(getBreadcrumbs().at(-1)).toMatchObject({level: 'error', from: MFA_STATE.SIGNING_CHALLENGE, reason: error.reason, hasClearedLocalKey: true});
+
+            actor.stop();
+        });
+
+        it('shows a scenario callback that threw', () => {
+            // Given a flow whose callback is still running
+            const {actor, sendAll} = startRecordedFlow([...START_EVENTS, SIGNED_EVENT, SUCCEEDED_EVENT]);
+
+            // When the callback throws
+            sendAll([createActorDoneEvent('finalizeOutcome', {...MFA_TEST_FINALIZE_OUTCOME_SHOW_SCREEN, callbackError: {errorName: 'TypeError', errorCode: undefined}})]);
+
+            // Then it stands out as an error, although the user still sees the success screen
+            expect(getBreadcrumbs().at(-1)).toMatchObject({level: 'error', from: MFA_STATE.FINALIZING_OUTCOME, to: MFA_STATE.SUCCESS, errorName: 'TypeError'});
+
+            actor.stop();
+        });
+
         it('shows both results of a cancel that races the scenario action', () => {
             // Given a confirmed cancel next to a scenario action that is already out
             const {actor, sendAll} = startRecordedFlow([...START_EVENTS, SIGNED_EVENT, {type: 'REQUEST_CANCEL'}, {type: 'CONFIRM_CANCEL'}]);
@@ -360,6 +418,28 @@ describe('createFlowRecorder', () => {
                 expect.objectContaining({level: 'error', from: MFA_STATE.CANCELLING_IN_FLIGHT, to: MFA_STATE.CANCELLING_IN_FLIGHT, reason: MFA_TEST_SCENARIO_ACTION_ERROR.reason}),
                 expect.objectContaining({level: 'info', from: MFA_STATE.CANCELLING_IN_FLIGHT, to: MFA_STATE.FINALIZING_OUTCOME, reason: MFA_TEST_CANCEL_ERROR.reason}),
             ]);
+
+            actor.stop();
+        });
+
+        it.each([
+            {description: 'got no answer', error: MFA_TEST_LOST_ANSWER_ERROR, level: 'error'},
+            {description: 'denied the transaction', error: createMFAErrorFromApiResponse(200, REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, undefined), level: 'info'},
+            {
+                description: 'found the transaction already approved',
+                error: createMFAErrorFromApiResponse(400, REASON.CLIENT_ERRORS.ALREADY_APPROVED_DENY_ATTEMPTED, undefined),
+                level: 'info',
+            },
+        ])('marks a cancel that $description with the level $level', ({error, level}) => {
+            // Given a confirmed cancel whose request is out
+            const {actor, sendAll} = startRecordedFlow([createInitEvent(), {type: 'REQUEST_CANCEL'}, {type: 'CONFIRM_CANCEL'}]);
+            mockAddBreadcrumb.mockClear();
+
+            // When the cancel returns
+            sendAll([createActorDoneEvent('cancelScenario', error)]);
+
+            // Then only a cancel that went wrong is an error, because the flow opens a Sentry issue for it and its trail should agree
+            expect(getBreadcrumbs()).toEqual([expect.objectContaining({level, from: MFA_STATE.CANCELLING, reason: error.reason})]);
 
             actor.stop();
         });
@@ -436,18 +516,11 @@ describe('createFlowRecorder', () => {
         /** Starts a recorded flow whose timers and measured time both follow `wait`. */
         function startTimedFlow(events: MfaMachineEvent[]) {
             const clock = new SimulatedClock();
-            const actor = startPendingFlowActor({inspect: createFlowRecorder(), clock});
-            const sendAll = (nextEvents: MfaMachineEvent[]) => {
-                for (const event of nextEvents) {
-                    actor.send(event);
-                }
-            };
             const wait = (duration: number) => {
                 jest.setSystemTime(Date.now() + duration);
                 clock.increment(duration);
             };
-            sendAll(events);
-            return {actor, sendAll, wait};
+            return {...startRecordedFlow(events, clock), wait};
         }
 
         /** Stops the flow and returns the data of its only outcome. */
@@ -459,10 +532,10 @@ describe('createFlowRecorder', () => {
         }
 
         it('counts each re-send by its cause and each retry by the user', async () => {
-            // Given a lost answer, a lost re-send and a user retry whose request hangs once
+            // Given a lost answer, a lost re-send and a user who double-taps "Try again", whose request then hangs once
             const {actor, sendAll, wait} = startTimedFlow([...START_EVENTS, SIGNED_EVENT, LOST_EVENT]);
             wait(RETRY_DELAY_MS);
-            sendAll([LOST_EVENT, {type: 'RETRY_WITH_NEW_CHALLENGE'}, SIGNED_EVENT]);
+            sendAll([LOST_EVENT, {type: 'RETRY_WITH_NEW_CHALLENGE'}, {type: 'RETRY_WITH_NEW_CHALLENGE'}, SIGNED_EVENT]);
             wait(REQUEST_TIMEOUT_MS);
             wait(RETRY_DELAY_MS);
 
@@ -471,6 +544,30 @@ describe('createFlowRecorder', () => {
 
             // Then the outcome says how hard the success was, with the two causes apart, since they point at different problems
             expect(await getOutcome(actor)).toMatchObject({isSuccessful: true, resendsAfterNoResponse: 1, resendsAfterTimeout: 1, userRetries: 1});
+        });
+
+        it.each([
+            {description: 'held until the device is back online', events: [{type: 'NETWORK_OFFLINE'} as const, LOST_EVENT, RETRY_DELAY_MS, {type: 'NETWORK_ONLINE'} as const]},
+            {
+                description: 'whose pause the network changed in',
+                events: [LOST_EVENT, {type: 'NETWORK_OFFLINE'} as const, {type: 'NETWORK_ONLINE'} as const, RETRY_DELAY_MS],
+            },
+        ])('counts a re-send $description as caused by the lost answer', async ({events}) => {
+            // Given a scenario action whose answer was lost around a dropped connection
+            const {actor, sendAll, wait} = startTimedFlow([...START_EVENTS, SIGNED_EVENT]);
+            for (const eventOrPause of events) {
+                if (typeof eventOrPause === 'number') {
+                    wait(eventOrPause);
+                } else {
+                    sendAll([eventOrPause]);
+                }
+            }
+
+            // When the re-sent action succeeds
+            sendAll([SUCCEEDED_EVENT]);
+
+            // Then it is counted once by its real cause, because a timeout would point at a slow server instead of the connection
+            expect(await getOutcome(actor)).toMatchObject({isSuccessful: true, resendsAfterNoResponse: 1, resendsAfterTimeout: 0});
         });
 
         it("doesn't count a re-send that never went out", async () => {
@@ -541,8 +638,27 @@ describe('createFlowRecorder', () => {
             expect(await getOutcome(actor)).toMatchObject({
                 isSuccessful: true,
                 isRegistrationComplete: true,
+                softPromptApproved: true,
                 recoveryAttempts: 1,
                 recoveredFrom: cause,
+            });
+        });
+
+        it("doesn't take an earlier failure for the cause of a recovery", async () => {
+            // Given a user who entered a wrong code first, which needs no recovery
+            const {actor, sendAll} = startTimedFlow([
+                ...NEW_USER_EVENTS,
+                CODE_ENTERED_EVENT,
+                createActorDoneEvent('requestRegistrationChallenge', {success: false, error: createMFAErrorFromApiResponse(401, REASON.CLIENT_ERRORS.INVALID_VALIDATE_CODE, undefined)}),
+            ]);
+
+            // When registering the key later fails in a way the flow recovers from
+            sendAll([...REGISTRATION_EVENTS, createActorDoneEvent('registerCredential', {success: false, error: MFA_TEST_NO_PENDING_REGISTRATION_CHALLENGE_ERROR})]);
+
+            // Then the recovery is explained by that failure, because the wrong code had nothing to do with it
+            expect(await getOutcome(actor)).toMatchObject({
+                recoveryAttempts: 1,
+                recoveredFrom: {reason: MFA_TEST_NO_PENDING_REGISTRATION_CHALLENGE_ERROR.reason, step: MFA_STATE.REGISTERING_KEY},
             });
         });
 
@@ -568,8 +684,11 @@ describe('createFlowRecorder', () => {
 
         it.each([
             {description: 'before the scenario action', events: [], endedInStep: MFA_STATE.VALIDATING_DEVICE},
-            {description: 'while the scenario action runs', events: [...START_EVENTS.slice(1), SIGNED_EVENT], endedInStep: MFA_STATE.AWAITING_RESULT},
-        ])('reports the step a cancel was confirmed in, not the wait for the cancel, $description', async ({events, endedInStep}) => {
+            {description: 'while the scenario action runs', events: [...START_EVENTS.slice(1), SIGNED_EVENT], endedInStep: MFA_STATE.EXECUTING_SCENARIO_ACTION},
+            // The dialog stops these two prompts, so the flow already waits in another step when the user confirms.
+            {description: 'during the signing prompt', events: START_EVENTS.slice(1), endedInStep: MFA_STATE.SIGNING_CHALLENGE},
+            {description: 'during the prompt that creates the key', events: [...NEW_USER_EVENTS.slice(1), ...REGISTRATION_EVENTS.slice(0, -1)], endedInStep: MFA_STATE.CREATING_KEY},
+        ])('reports the step the cancel dialog was opened in, not the wait for the cancel, $description', async ({events, endedInStep}) => {
             // Given the user confirmed a cancel
             const {actor, wait} = startTimedFlow([createInitEvent(), ...events, {type: 'REQUEST_CANCEL'}, {type: 'CONFIRM_CANCEL'}]);
 
@@ -580,7 +699,36 @@ describe('createFlowRecorder', () => {
             expect(await getOutcome(actor)).toMatchObject({exit: FLOW_EXIT.STOPPED, isCancelConfirmed: true, endedInStep});
         });
 
-        it('keeps the step a cancel was confirmed in when the flow ends on the unconfirmed screen', async () => {
+        it("doesn't count a confirmation the machine refused", async () => {
+            // Given a cancel dialog that is already dismissed
+            const {actor, sendAll} = startTimedFlow([createInitEvent(), {type: 'REQUEST_CANCEL'}, {type: 'DISMISS_CANCEL'}]);
+
+            // When a late tap on its confirm button still arrives and the flow moves on
+            sendAll([{type: 'CONFIRM_CANCEL'}, ...START_EVENTS.slice(1)]);
+
+            // Then the outcome shows no cancel and the real last step, because the user stayed in the flow
+            expect(await getOutcome(actor)).toMatchObject({isCancelConfirmed: false, endedInStep: MFA_STATE.SIGNING_CHALLENGE});
+        });
+
+        it('reports the step of the dialog the user confirmed, not of one they dismissed', async () => {
+            // Given a user who dismissed the dialog during the device check and opened it again while the key was being registered
+            const {actor, sendAll} = startTimedFlow([
+                createInitEvent(),
+                {type: 'REQUEST_CANCEL'},
+                {type: 'DISMISS_CANCEL'},
+                ...NEW_USER_EVENTS.slice(1),
+                ...REGISTRATION_EVENTS,
+                {type: 'REQUEST_CANCEL'},
+            ]);
+
+            // When the registration finishes behind the dialog and the user then confirms
+            sendAll([createActorDoneEvent('registerCredential', {success: true}), {type: 'CONFIRM_CANCEL'}]);
+
+            // Then the outcome shows where the user gave up, not where the flow got to meanwhile
+            expect(await getOutcome(actor)).toMatchObject({isCancelConfirmed: true, endedInStep: MFA_STATE.REGISTERING_KEY});
+        });
+
+        it('keeps the step the cancel dialog was opened in when the flow ends on the unconfirmed screen', async () => {
             // Given a cancel confirmed while the scenario action runs, which gets no answer in time
             const {actor, sendAll, wait} = startTimedFlow([...START_EVENTS, SIGNED_EVENT, {type: 'REQUEST_CANCEL'}, {type: 'CONFIRM_CANCEL'}]);
             wait(CANCEL_TIMEOUT_MS);
@@ -589,7 +737,7 @@ describe('createFlowRecorder', () => {
             sendAll([{type: 'REQUEST_CANCEL'}]);
 
             // Then the outcome still shows where the user gave up, so grouping by step doesn't miss this cancel
-            expect(await getOutcome(actor)).toMatchObject({isCancelConfirmed: true, endedInStep: MFA_STATE.AWAITING_RESULT, error: {reason: REASON.LOCAL_ERRORS.UNCONFIRMED}});
+            expect(await getOutcome(actor)).toMatchObject({isCancelConfirmed: true, endedInStep: MFA_STATE.EXECUTING_SCENARIO_ACTION, error: {reason: REASON.LOCAL_ERRORS.UNCONFIRMED}});
         });
 
         it.each([
@@ -614,8 +762,8 @@ describe('createFlowRecorder', () => {
             // When the user confirms it
             sendAll([{type: 'CONFIRM_CANCEL'}]);
 
-            // Then the outcome says so, although offline the machine ends the flow without running the cancel
-            expect(await getOutcome(actor)).toMatchObject({...expected, isCancelConfirmed: true});
+            // Then the outcome says so and names the prompt the dialog stopped, although offline the machine ends the flow without running the cancel
+            expect(await getOutcome(actor)).toMatchObject({...expected, isCancelConfirmed: true, endedInStep: MFA_STATE.SIGNING_CHALLENGE});
         });
 
         it('measures the whole flow and its last scenario action', async () => {
@@ -648,6 +796,18 @@ describe('createFlowRecorder', () => {
             expect(await getOutcome(actor)).toMatchObject({scenarioActionDurationMs: 2000, flowDurationMs: 6000});
         });
 
+        it('measures a scenario action that is still running when the flow is cut off', async () => {
+            // Given a scenario action that has been out for 2 seconds
+            const {actor, wait} = startTimedFlow([...START_EVENTS, SIGNED_EVENT]);
+            wait(2000);
+
+            // When the flow is cut off
+            const outcome = await getOutcome(actor);
+
+            // Then the time so far is reported, because how long the user waited may be why they left
+            expect(outcome).toMatchObject({exit: FLOW_EXIT.STOPPED, scenarioActionDurationMs: 2000});
+        });
+
         it('leaves the action time out of a flow that never got to it', async () => {
             // Given a flow still signing
             const {actor} = startTimedFlow(START_EVENTS);
@@ -672,7 +832,7 @@ describe('createFlowRecorder', () => {
         /** Runs a flow of events and pauses, given in milliseconds, and returns the data of its only outcome. */
         async function runFlow(script: Array<MfaMachineEvent | number>) {
             const clock = new SimulatedClock();
-            const actor = startPendingFlowActor({inspect: createFlowRecorder(), clock});
+            const {actor} = startRecordedFlow([], clock);
             for (const eventOrPause of script) {
                 if (typeof eventOrPause === 'number') {
                     clock.increment(eventOrPause);
@@ -826,11 +986,30 @@ describe('createFlowRecorder', () => {
     });
 
     describe('session change', () => {
+        it("doesn't take a modal closed before the outcome for an account change", async () => {
+            // Given a flow in progress whose session stays the same
+            const {actor, sendAll} = startRecordedFlow(START_EVENTS);
+
+            // When something closes the modal
+            sendAll([{type: 'CLOSE_MODAL'}]);
+            await waitForBatchedUpdates();
+
+            // Then the outcome keeps its details, since it can't land in another account's logs
+            expect(getOutcomes()).toEqual([
+                {
+                    message: `[MFA] MFA Flow Error: ${FLOW_EXIT.STOPPED}`,
+                    data: expect.objectContaining({exit: FLOW_EXIT.STOPPED, endedInStep: MFA_STATE.SIGNING_CHALLENGE, failureClassification: 'routine'}),
+                },
+            ]);
+
+            actor.stop();
+        });
+
         it.each([
             {
                 description: 'the account changes',
                 exit: FLOW_EXIT.ACCOUNT_CHANGED,
-                endFlow: ({actor}: ReturnType<typeof startRecordedFlow>) => actor.send({type: 'CLOSE_MODAL'}),
+                endFlow: ({actor}: ReturnType<typeof startRecordedFlow>) => actor.send({type: 'ACCOUNT_CHANGED'}),
             },
             {
                 description: 'the account changes and the provider unmounts',
@@ -839,26 +1018,27 @@ describe('createFlowRecorder', () => {
             },
             {
                 description: 'the user signs out',
-                sessionEmail: null,
+                sessionAccountID: CONST.DEFAULT_NUMBER_ID,
                 exit: FLOW_EXIT.STOPPED,
-                endFlow: ({actor}: ReturnType<typeof startRecordedFlow>) => actor.send({type: 'CLOSE_MODAL'}),
+                endFlow: ({actor}: ReturnType<typeof startRecordedFlow>) => actor.send({type: 'ACCOUNT_CHANGED'}),
             },
             {
                 description: 'the user signs out and the provider unmounts',
-                sessionEmail: null,
+                sessionAccountID: CONST.DEFAULT_NUMBER_ID,
                 exit: FLOW_EXIT.STOPPED,
                 endFlow: ({actor}: ReturnType<typeof startRecordedFlow>) => actor.stop(),
             },
-        ])('reports only the interruption when $description', ({exit, endFlow, sessionEmail = SECOND_SESSION}) => {
+        ])('reports only the interruption when $description', ({exit, endFlow, sessionAccountID = SECOND_ACCOUNT_ID}) => {
             // Given a flow in progress when the session changes
             const flow = startRecordedFlow(START_EVENTS);
-            mockSessionEmail = sessionEmail;
+            mockSessionAccountID = sessionAccountID;
 
             // When the app ends the flow
             endFlow(flow);
 
             // Then the outcome goes out at once with nothing about the first account, since the line lands in the second one's logs
             expect(getOutcomes()).toEqual([{message: `[MFA] MFA Flow Error: ${exit}`, data: {exit, isSuccessful: false, failureClassification: 'routine'}}]);
+            expect(mockLog.info).toHaveBeenLastCalledWith(`[MFA] MFA Flow Error: ${exit}`, true, expect.anything());
             expect(mockCaptureRegistrationState).not.toHaveBeenCalled();
 
             flow.actor.stop();
@@ -870,10 +1050,10 @@ describe('createFlowRecorder', () => {
         ])("reports an interruption when the previous session's request $description before the app closes the flow", async ({answer}) => {
             // Given the session changes while the scenario action is out
             const {actor, sendAll} = startRecordedFlow([...START_EVENTS, SIGNED_EVENT]);
-            mockSessionEmail = SECOND_SESSION;
+            mockSessionAccountID = SECOND_ACCOUNT_ID;
 
             // When the answer arrives first and only then the app closes the flow
-            sendAll([answer, ...CLOSE_EVENTS]);
+            sendAll([answer, ...ACCOUNT_CHANGED_EVENTS]);
             await waitForBatchedUpdates();
 
             // Then the outcome holds nothing of the answer and opens no Sentry issue, because both would land in the second session
@@ -888,14 +1068,14 @@ describe('createFlowRecorder', () => {
             actor.stop();
         });
 
-        it("keeps the previous session's answer out of the breadcrumbs and the history", async () => {
+        it("keeps the previous session's answer out of the breadcrumbs", async () => {
             // Given the session changes while the new key is being registered
             const {actor, sendAll} = startRecordedFlow([...NEW_USER_EVENTS, ...REGISTRATION_EVENTS]);
-            mockSessionEmail = SECOND_SESSION;
+            mockSessionAccountID = SECOND_ACCOUNT_ID;
             mockAddBreadcrumb.mockClear();
 
             // When the server refuses the key in a way that makes the machine start a recovery, and then the app closes the flow
-            sendAll([createActorDoneEvent('registerCredential', {success: false, error: MFA_TEST_NO_PENDING_REGISTRATION_CHALLENGE_ERROR}), ...CLOSE_EVENTS]);
+            sendAll([createActorDoneEvent('registerCredential', {success: false, error: MFA_TEST_NO_PENDING_REGISTRATION_CHALLENGE_ERROR}), ...ACCOUNT_CHANGED_EVENTS]);
             await waitForBatchedUpdates();
 
             // Then nothing of it is reported, because the breadcrumbs and the outcome now belong to the second session
@@ -906,15 +1086,15 @@ describe('createFlowRecorder', () => {
         });
 
         it.each([
-            {description: 'another account', sessionEmail: SECOND_SESSION, exit: FLOW_EXIT.ACCOUNT_CHANGED},
-            {description: 'a sign-out', sessionEmail: null, exit: FLOW_EXIT.STOPPED},
-        ])('drops a failed outcome when the session changes to $description while the end state is read', async ({sessionEmail, exit}) => {
+            {description: 'another account', sessionAccountID: SECOND_ACCOUNT_ID, exit: FLOW_EXIT.ACCOUNT_CHANGED},
+            {description: 'a sign-out', sessionAccountID: CONST.DEFAULT_NUMBER_ID, exit: FLOW_EXIT.STOPPED},
+        ])('drops a failed outcome when the session changes to $description while the end state is read', async ({sessionAccountID, exit}) => {
             // Given a flow that failed and is reading its end state
             const {actor} = startRecordedFlow([...START_EVENTS, SIGNED_EVENT, FAILED_EVENT]);
             expect(mockCaptureRegistrationState).toHaveBeenCalledTimes(1);
 
             // When the session changes before the read finishes
-            mockSessionEmail = sessionEmail;
+            mockSessionAccountID = sessionAccountID;
             await waitForBatchedUpdates();
 
             // Then only the interruption is reported, because the error and the scenario belong to the first account

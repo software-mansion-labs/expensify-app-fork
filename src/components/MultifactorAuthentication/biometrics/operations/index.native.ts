@@ -236,16 +236,21 @@ async function authorize(params: AuthorizeOperationParams): Promise<AuthorizeOpe
     }
 }
 
-/** Deletes the account's HSM key unless the flow was canceled before this write starts. */
-async function deleteLocalCredentials(accountID: number, signal?: AbortSignal): Promise<void> {
-    await serializeCredentialMutation(accountID, async () => {
+/**
+ * Deletes the account's HSM key unless the flow was canceled before this write starts.
+ * @returns Whether the key was deleted. A failed deletion doesn't throw.
+ */
+async function deleteLocalCredentials(accountID: number, signal?: AbortSignal): Promise<boolean> {
+    return serializeCredentialMutation(accountID, async () => {
         if (signal?.aborted) {
-            return;
+            return false;
         }
         try {
             await deleteKeys(getKeyAlias(accountID));
+            return true;
         } catch (error) {
             addMFABreadcrumb('Failed to delete local keys', decodeLibraryError(error), 'error');
+            return false;
         }
     });
 }

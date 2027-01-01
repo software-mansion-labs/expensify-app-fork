@@ -473,8 +473,10 @@ const SHARED_VALUES = {
         CANCELLED_OFFLINE: 'cancelledOffline',
         /** Another session became active before the flow had its outcome. */
         ACCOUNT_CHANGED: 'accountChanged',
-        /** The user signed out or the MFA provider unmounted while the flow was running. */
+        /** The user signed out, the MFA provider unmounted or something closed the modal while the flow was running. */
         STOPPED: 'stopped',
+        /** An exception nothing in the machine handles stopped it. */
+        CRASHED: 'crashed',
     },
 
     /** Where a scenario action failed, for scenarios whose action does more than one request, like adding a card to a digital wallet. */
@@ -483,8 +485,15 @@ const SHARED_VALUES = {
         WALLET_STATUS: 'walletStatus',
         /** The backend refused or didn't return the card data the wallet needs. */
         BACKEND: 'backend',
-        /** A request of the action got no answer, which the reason doesn't say when it only picks the failure screen. */
+        /**
+         * A request of the action got no answer, which the reason doesn't say when it only picks the failure screen. The API hides
+         * a 5xx or 429 the same way as a lost connection, so this can also mean that the backend is down.
+         */
         NO_RESPONSE: 'noResponse',
+        /** A request of the action threw. A lost connection doesn't throw, so this is a bug in the app. */
+        REQUEST_EXCEPTION: 'requestException',
+        /** The native wallet asked for the card data again, but the signed challenge was already used. */
+        FRESH_AUTHENTICATION_REQUIRED: 'freshAuthenticationRequired',
         /** The native wallet module threw. */
         NATIVE_EXCEPTION: 'nativeException',
     },

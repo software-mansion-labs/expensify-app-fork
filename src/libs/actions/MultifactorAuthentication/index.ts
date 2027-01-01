@@ -516,8 +516,8 @@ type LostDenyAnswer = {
  * because a queued one reaches Sentry under whichever session is active by then.
  * @param accountID The account the transaction belongs to.
  */
-function logLostDenyAnswer({transactionID, ...answer}: LostDenyAnswer, accountID: number | undefined) {
-    const isSameAccount = accountID !== undefined && getCurrentUserAccountID() === accountID;
+function logLostDenyAnswer({transactionID, ...answer}: LostDenyAnswer, accountID: number) {
+    const isSameAccount = getCurrentUserAccountID() === accountID;
     try {
         Log.info('[MFA] Deny answer lost', true, {mfa: {...answer, ...(isSameAccount && {transactionID})}});
     } catch {
@@ -526,20 +526,19 @@ function logLostDenyAnswer({transactionID, ...answer}: LostDenyAnswer, accountID
 }
 
 /**
- * A deny needs no challenge and a repeated one answers "already denied", so a deny whose answer was lost is sent once
- * more when the device is online. Only within `DENY_RESEND_WINDOW_MS` of the first one though, so no deny goes out long
- * after the user asked for it, when they may have decided again. When no answer arrives, the Review can come back while
- * the transaction is pending. The Review page denies outside the MFA flow, so the re-send lives here and not in the machine.
- * @param accountID The account the transaction belongs to. The caller passes it, because the session can change before the deny goes out.
+ * A repeated deny answers "already denied", so a lost one is re-sent once when online, but only within `DENY_RESEND_WINDOW_MS`,
+ * so it doesn't go out long after the user asked. The Review page denies outside the MFA flow, so the re-send lives here.
+ * @param accountID The account the transaction belongs to. The session can change while the deny waits for the network, and then it
+ * isn't re-sent, because it would go out under another account. The log line then leaves the transaction out too.
  */
-async function denyTransaction({transactionID}: DenyTransactionParams, accountID: number | undefined) {
+async function denyTransaction({transactionID}: DenyTransactionParams, accountID: number) {
     const resendDeadline = Date.now() + CONST.MULTIFACTOR_AUTHENTICATION.DENY_RESEND_WINDOW_MS;
     const firstAttempt = await sendDenyTransaction({transactionID});
     if (firstAttempt.response.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
         return firstAttempt.response;
     }
     await waitForNetworkStateToCatchUp(resendDeadline);
-    const canResend = await waitUntilOnline(resendDeadline);
+    const canResend = (await waitUntilOnline(resendDeadline)) && getCurrentUserAccountID() === accountID;
     const lastAttempt = canResend ? await sendDenyTransaction({transactionID}) : firstAttempt;
     const {reason} = lastAttempt.response;
     if (reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
@@ -553,9 +552,10 @@ async function denyTransaction({transactionID}: DenyTransactionParams, accountID
  * Sends a deny without making the caller wait for its answer. We use this to clean up after something unexpected
  * happened trying to authorize or deny a challenge. When the answer is lost, the Review can come back while the
  * transaction is pending.
- * @param accountID The account the transaction belongs to. The caller passes it, because the session can change before the deny goes out.
+ * @param accountID The account the transaction belongs to. It only decides whether the log line of a lost answer names the
+ * transaction. The deny itself always goes out under the current session.
  */
-async function fireAndForgetDenyTransaction({transactionID}: DenyTransactionParams, accountID: number | undefined) {
+async function fireAndForgetDenyTransaction({transactionID}: DenyTransactionParams, accountID: number) {
     const {response, hasTimedOut} = await sendDenyTransaction({transactionID});
     if (response.reason !== CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.NO_RESPONSE) {
         return;

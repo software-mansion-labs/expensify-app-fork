@@ -318,19 +318,27 @@ function createUnansweredWalletError(message?: string) {
     );
 }
 
-/** The API middlewares don't reject when a request fails. They resolve it with an empty response or as UNABLE_TO_RETRY. */
+/**
+ * The API middlewares don't reject when a request fails. They resolve it with an empty response or as UNABLE_TO_RETRY. They do the same
+ * for a 500, 503 or 429, so an unanswered request can also mean that the backend is down.
+ */
 function isUnanswered(jsonCode: string | number | undefined): boolean {
     return jsonCode === undefined || jsonCode === CONST.JSON_CODE.UNABLE_TO_RETRY;
 }
 
 /**
- * The error of a CreateDigitalWallet request that threw. A lost connection never throws, so this is a bug. It has no NO_RESPONSE
- * source, because then it would count as routine whenever the device was offline for a moment.
+ * The error of a CreateDigitalWallet request that threw. A lost connection never throws, so this is a bug. Its source isn't NO_RESPONSE,
+ * because then it would count as routine whenever the device was offline for a moment.
  */
 function createThrownWalletRequestError(error: unknown) {
+    const message = `CreateDigitalWallet threw: ${describeException(error)}`;
     return new WalletProvisioningError(
-        parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CREATE_DIGITAL_WALLET, undefined),
-        `CreateDigitalWallet threw: ${describeException(error)}`,
+        {
+            ...parseHttpResponse(undefined, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CREATE_DIGITAL_WALLET, undefined),
+            message,
+            failureSource: CONST.MULTIFACTOR_AUTHENTICATION.FAILURE_SOURCE.REQUEST_EXCEPTION,
+        },
+        message,
     );
 }
 
@@ -526,13 +534,17 @@ async function createGoogleOpaquePaymentCard({
         }
     };
 
-    // Side-effect requests resolve any thrown error as UNABLE_TO_RETRY, a 503 or a network error alike.
+    // Side-effect requests resolve without a response on a 503 and on a network error alike.
     // The backend keeps the token on a 503, so one retry with it can still succeed.
     let response = await request();
-    if (walletProvisioningToken && response?.jsonCode === CONST.JSON_CODE.UNABLE_TO_RETRY) {
+    const shouldRetry = !!walletProvisioningToken && isUnanswered(response?.jsonCode);
+    if (shouldRetry) {
         response = await request();
     }
-    if (isUnanswered(response?.jsonCode)) {
+
+    // The token works only once. A retry refused with a 401 most likely means that the first request used it and only its answer got lost.
+    const isTokenAlreadyUsed = shouldRetry && response?.jsonCode === CONST.HTTP_STATUS.UNAUTHORIZED;
+    if (isTokenAlreadyUsed || isUnanswered(response?.jsonCode)) {
         throw createUnansweredWalletError('createGoogleOpaquePaymentCard got no answer');
     }
     const googleOpaquePaymentCard: unknown = response && 'googleOpaquePaymentCard' in response ? response.googleOpaquePaymentCard : undefined;

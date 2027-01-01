@@ -10,6 +10,7 @@ import type {
     MultifactorAuthenticationScenarioResponse,
 } from '@components/MultifactorAuthentication/config/types';
 
+import type {getErrorNameAndCode} from '@libs/ErrorUtils';
 import type {RegistrationChallenge, SignedChallenge} from '@libs/MultifactorAuthentication/shared/challengeTypes';
 import type {MFAError, MFAResult} from '@libs/MultifactorAuthentication/shared/MFAResult';
 import type {AuthTypeInfo, MultifactorAuthenticationCallbackResponse, MultifactorAuthenticationScenarioCallback, RegistrationKeyInfo} from '@libs/MultifactorAuthentication/shared/types';
@@ -137,6 +138,8 @@ type MultifactorAuthenticationInitEvent<T extends MultifactorAuthenticationScena
 /** Events handled by the MFA state machine. */
 type MfaEvent =
     | MultifactorAuthenticationInitEvent
+    // The app switched to another account or signed out, so the flow can't go on.
+    | {type: 'ACCOUNT_CHANGED'}
     | {type: 'CLOSE_MODAL'}
     | {type: 'MODAL_CLOSED'}
     | {type: 'SOFT_PROMPT_APPROVED'}
@@ -188,7 +191,10 @@ type AuthorizeInput = {
 };
 
 /** The authorization actor's result. A success carries the signed challenge and the authentication method the ceremony signed it with. */
-type AuthorizeOutput = MFAResult<{signedChallenge: SignedChallenge; authenticationMethod: AuthTypeInfo}>;
+type AuthorizeOutput = MFAResult<{signedChallenge: SignedChallenge; authenticationMethod: AuthTypeInfo}> & {
+    /** Set only when the failure called for clearing the local key, and false when that didn't work. Only the flow telemetry reads it. */
+    hasClearedLocalKey?: boolean;
+};
 
 /** Input the machine passes to the scenario-action actor: the runner bound at INIT and the ceremony's result. */
 type ExecuteScenarioActionInput = {
@@ -212,7 +218,7 @@ type FinalizeOutcomeInput = {
     scenarioResponse: MultifactorAuthenticationScenarioResponse | undefined;
     error: MFAError | undefined;
     isCancelConfirmed: boolean;
-    accountID: number | undefined;
+    accountID: number;
 };
 
 /**
@@ -223,6 +229,9 @@ type FinalizeOutcomeInput = {
  */
 type FinalizeOutcomeOutput = {
     callbackResponse: MultifactorAuthenticationCallbackResponse;
+
+    /** The exception the callback threw, by its name and code only. Only the flow telemetry reads it. */
+    callbackError?: ReturnType<typeof getErrorNameAndCode>;
 };
 
 /**
@@ -232,7 +241,7 @@ type FinalizeOutcomeOutput = {
 type CancelScenarioInput = {
     onCancel: MultifactorAuthenticationScenarioConfig['onCancel'];
     payload: MultifactorAuthenticationScenarioAdditionalParams<MultifactorAuthenticationScenario> | undefined;
-    accountID: number | undefined;
+    accountID: number;
 };
 
 /** The cancel actor's result: the error the cancelled flow fails with, which picks the outcome screen. */

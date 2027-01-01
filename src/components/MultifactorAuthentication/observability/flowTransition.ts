@@ -13,7 +13,7 @@ import CONST from '@src/CONST';
 import type {ValueOf} from 'type-fest';
 import type {StateValue} from 'xstate';
 
-const {FAILURE_SOURCE, MFA_STATE, REASON} = CONST.MULTIFACTOR_AUTHENTICATION;
+const {ALTERNATIVE_OUTCOMES, FAILURE_SOURCE, MFA_STATE, REASON, ROUTINE_FAILURES} = CONST.MULTIFACTOR_AUTHENTICATION;
 
 /** Name of a state of the MFA machine. */
 type FlowStep = ValueOf<typeof MFA_STATE>;
@@ -47,6 +47,9 @@ type StepResult = {
     reason?: MultifactorAuthenticationReason;
     httpStatusCode?: number;
     source?: MFAFailureSource;
+
+    /** Facts only some actors return, which go into the breadcrumb as they are. */
+    details?: Record<string, string | boolean | undefined>;
 };
 
 type FlowTransition = {
@@ -109,11 +112,22 @@ function getStepResult(event: MfaMachineEvent): StepResult | undefined {
     }
     const {output, actorId} = event;
     if ('reason' in output) {
-        // The cancel always returns the error the flow ends with, also when it did what the user asked for.
-        return {actorId, hasFailed: false, reason: output.reason, httpStatusCode: output.httpStatusCode};
+        // The cancel always returns the error the flow ends with, also when it did what the user asked for, so its reason tells whether it failed.
+        const isExpectedCancel = actorId === 'cancelScenario' && (ROUTINE_FAILURES.has(output.reason) || ALTERNATIVE_OUTCOMES.has(output.reason));
+        return {actorId, hasFailed: !isExpectedCancel, reason: output.reason, httpStatusCode: output.httpStatusCode};
     }
     if ('success' in output && !output.success) {
-        return {actorId, hasFailed: true, reason: output.error.reason, httpStatusCode: output.error.httpStatusCode, source: output.error.source};
+        return {
+            actorId,
+            hasFailed: true,
+            reason: output.error.reason,
+            httpStatusCode: output.error.httpStatusCode,
+            source: output.error.source,
+            ...('hasClearedLocalKey' in output && {details: {hasClearedLocalKey: output.hasClearedLocalKey}}),
+        };
+    }
+    if ('callbackError' in output && output.callbackError) {
+        return {actorId, hasFailed: true, details: output.callbackError};
     }
     return {actorId, hasFailed: false};
 }
