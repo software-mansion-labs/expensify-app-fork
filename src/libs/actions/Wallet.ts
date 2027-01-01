@@ -507,6 +507,7 @@ async function createGoogleOpaquePaymentCard({
     serverSessionID,
     tokenRequestorID,
     walletProvisioningToken,
+    signal,
 }: {
     deviceID: string;
     walletAccountID: string;
@@ -514,6 +515,7 @@ async function createGoogleOpaquePaymentCard({
     serverSessionID: string;
     tokenRequestorID?: string;
     walletProvisioningToken?: string;
+    signal?: AbortSignal;
 }): Promise<AndroidPaymentCredentialsResponse> {
     const params: CreateDigitalWalletParams = {
         platform: 'android',
@@ -536,8 +538,9 @@ async function createGoogleOpaquePaymentCard({
 
     // Side-effect requests resolve without a response on a 503 and on a network error alike.
     // The backend keeps the token on a 503, so one retry with it can still succeed.
+    // After a cancel nobody waits for the credentials, so the token isn't sent again.
     let response = await request();
-    const shouldRetry = !!walletProvisioningToken && isUnanswered(response?.jsonCode);
+    const shouldRetry = !!walletProvisioningToken && !signal?.aborted && isUnanswered(response?.jsonCode);
     if (shouldRetry) {
         response = await request();
     }
@@ -558,10 +561,10 @@ async function createGoogleOpaquePaymentCard({
     ) {
         const {httpStatusCode, reason} = parseHttpResponse(response?.jsonCode, CONST.MULTIFACTOR_AUTHENTICATION.API_RESPONSE_MAP.CREATE_DIGITAL_WALLET, undefined);
         // A success status would make the flow count the card as added, although the credentials are missing.
-        const hasErrorStatus = isHttpResponse(httpStatusCode) && !isHttpSuccess(httpStatusCode);
+        const isErrorStatus = isHttpResponse(httpStatusCode) && !isHttpSuccess(httpStatusCode);
         // The backend message is left out: it can match the text of a rejected signed challenge, which this request doesn't carry.
         throw new WalletProvisioningError(
-            {httpStatusCode: hasErrorStatus ? httpStatusCode : undefined, reason: reason ?? CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNRECOGNIZED, message: undefined},
+            {httpStatusCode: isErrorStatus ? httpStatusCode : undefined, reason: reason ?? CONST.MULTIFACTOR_AUTHENTICATION.REASON.LOCAL_ERRORS.UNRECOGNIZED, message: undefined},
             `createGoogleOpaquePaymentCard failed, jsonCode: ${response?.jsonCode}`,
         );
     }

@@ -183,15 +183,18 @@ describe('authorize actor', () => {
     });
 
     it.each(EXPECTED_CREDENTIAL_FAILURES_REQUIRING_LOCAL_DELETION)('clears the local credential and preserves the exact reason for the local credential failure "%s"', async (reason) => {
+        // Given a local credential that can't be used anymore
         mockDeleteLocalCredentials.mockResolvedValueOnce(true);
         const recoverableError = createLocalMFAError(reason, 'Recoverable authorization failure');
         mockAuthorize.mockResolvedValue({success: false, error: recoverableError});
 
+        // When the authorization fails because of it
         const snapshot = await runAuthorizeActor();
 
+        // Then the credential is deleted so the flow can register a new one, and the original reason stays to explain the recovery
         expect(mockDeleteLocalCredentials).toHaveBeenCalledTimes(1);
         expect(mockDeleteLocalCredentials).toHaveBeenCalledWith(MFA_TEST_ACCOUNT_ID, expect.any(AbortSignal));
-        expect(snapshot.output).toEqual({success: false, error: recoverableError, hasClearedLocalKey: true});
+        expect(snapshot.output).toEqual({success: false, error: recoverableError, isLocalKeyCleared: true});
     });
 
     it('says that the local credential is still there when clearing it failed', async () => {
@@ -204,10 +207,11 @@ describe('authorize actor', () => {
         const snapshot = await runAuthorizeActor();
 
         // Then telemetry doesn't claim the key is gone, because the next flow will find it again
-        expect(snapshot.output).toEqual({success: false, error: recoverableError, hasClearedLocalKey: false});
+        expect(snapshot.output).toEqual({success: false, error: recoverableError, isLocalKeyCleared: false});
     });
 
     it('stays active until the credential cleanup resolves, so the deletion cannot be skipped by its own abort check', async () => {
+        // Given an authorization that failed on a missing credential, and a cleanup that hasn't finished
         const recoverableError = createLocalMFAError(REASON.LOCAL_ERRORS.HSM.NO_MATCHING_LOCAL_CREDENTIAL, 'No matching local credential');
         mockAuthorize.mockResolvedValue({success: false, error: recoverableError});
         let resolveDeletion: (hasDeleted: boolean) => void = () => {};
@@ -220,17 +224,21 @@ describe('authorize actor', () => {
                 }),
         );
 
+        // When the actor runs
         const {authorize} = createActors();
         const actorRef = createActor(authorize, {input: AUTHORIZE_INPUT});
         actorRef.start();
         await waitForBatchedUpdates();
 
+        // Then it waits for the cleanup, because stopping the actor aborts the signal that the deletion checks
         expect(mockDeleteLocalCredentials).toHaveBeenCalledTimes(1);
         expect(actorRef.getSnapshot().status).toBe('active');
 
+        // When the cleanup finishes
         resolveDeletion(true);
         await waitFor(actorRef, (snapshot) => snapshot.status !== 'active');
-        expect(actorRef.getSnapshot().output).toEqual({success: false, error: recoverableError, hasClearedLocalKey: true});
+        // Then the actor ends with the failure and says that the key is gone
+        expect(actorRef.getSnapshot().output).toEqual({success: false, error: recoverableError, isLocalKeyCleared: true});
     });
 
     it('does not delete credentials when a recoverable failure resolves after the flow was cancelled', async () => {

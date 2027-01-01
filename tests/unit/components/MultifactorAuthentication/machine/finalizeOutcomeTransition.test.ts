@@ -70,6 +70,7 @@ function sendAuthorizationSuccess(actor: ReturnType<typeof startFlowEnteringFina
 describe('MFA outcome finalization', () => {
     describe('actor input', () => {
         it('forwards the raw results of a successful authorization and leaves their interpretation to the actor', () => {
+            // Given a flow that is about to finalize its outcome
             let receivedInput: FinalizeOutcomeInput | undefined;
             const {actor, context} = startFlowEnteringFinalization(
                 fromPromise<FinalizeOutcomeOutput, FinalizeOutcomeInput>(({input}) => {
@@ -78,8 +79,10 @@ describe('MFA outcome finalization', () => {
                 }),
             );
 
+            // When the authorization and the scenario action succeed
             sendAuthorizationSuccess(actor);
 
+            // Then the actor gets the raw results.
             // `toEqual` on purpose: this pins exactly which context fields cross the boundary. Derived
             // values (success, the callback input) are the actor's business, so none appear here.
             expect(receivedInput).toEqual({
@@ -95,6 +98,7 @@ describe('MFA outcome finalization', () => {
         });
 
         it('forwards the failure error with no scenario response', () => {
+            // Given a flow that is about to finalize its outcome
             let receivedInput: FinalizeOutcomeInput | undefined;
             const failureError = createMFAErrorFromApiResponse(404, REASON.LOCAL_ERRORS.HSM.CANCELED, 'Finalize input spec failure');
             const {actor} = startFlowEnteringFinalization(
@@ -104,8 +108,10 @@ describe('MFA outcome finalization', () => {
                 }),
             );
 
+            // When the authorization fails
             actor.send(createActorDoneEvent('authorize', {success: false, error: failureError}));
 
+            // Then the actor gets the error alone, because the scenario action never ran and has no response
             expect(receivedInput).toMatchObject({error: failureError, scenarioResponse: undefined});
 
             actor.stop();

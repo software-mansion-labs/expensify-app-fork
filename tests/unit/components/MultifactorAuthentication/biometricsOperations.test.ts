@@ -422,18 +422,26 @@ describe('biometrics operations (native)', () => {
 
     describe('deleteLocalCredentials', () => {
         it('deletes the HSM key with the account-specific alias', async () => {
+            // Given an account with a key on this device
+            // When its local credentials are deleted
+            // Then the deletion reports success
             await expect(deleteLocalCredentials(ACCOUNT_ID)).resolves.toBe(true);
 
+            // Then only this account's alias is used, because other accounts keep their own keys on the same device
             expect(mockDeleteKeys).toHaveBeenCalledWith('12345_HSM_KEY');
         });
 
         it('does not throw when the deletion fails and says that the key is still there', async () => {
+            // Given a keystore that refuses to delete the key
             mockDeleteKeys.mockRejectedValue(new Error('Keystore unavailable'));
 
+            // When the local credentials are deleted
+            // Then the failure comes back as a result, because an exception here would hide why the flow needed the cleanup
             await expect(deleteLocalCredentials(ACCOUNT_ID)).resolves.toBe(false);
         });
 
         it('does not run a queued deletion after its flow is canceled', async () => {
+            // Given a deletion that waits for a key creation still in progress
             let resolveCreation: (result: {publicKey: string}) => void = () => {};
             mockCreateKeys.mockImplementation(
                 () =>
@@ -446,10 +454,12 @@ describe('biometrics operations (native)', () => {
             const controller = new AbortController();
             const deletionPromise = deleteLocalCredentials(ACCOUNT_ID, controller.signal);
 
+            // When the flow of the deletion is canceled before its turn comes
             controller.abort();
             resolveCreation({publicKey: LOCAL_PUBLIC_KEY_BASE64});
             await creationPromise;
 
+            // Then the key stays, because nobody asked for the cleanup anymore and the key was just created
             await expect(deletionPromise).resolves.toBe(false);
             expect(mockDeleteKeys).not.toHaveBeenCalled();
         });

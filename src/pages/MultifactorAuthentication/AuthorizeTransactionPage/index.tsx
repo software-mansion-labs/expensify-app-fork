@@ -92,26 +92,25 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
         });
     };
 
-    const onDenyTransaction = () => {
+    const onDenyTransaction = async () => {
         addBreadcrumb('Deny tapped', {transactionID});
         setIsDenyingTransaction(true);
-        denyTransaction({transactionID}, accountID).then(({reason, httpStatusCode, message}) => {
-            addBreadcrumb('Deny completed', {transactionID, reason, httpStatusCode, message});
-            // The deny outcome is rendered inside this RHP page (not inside the MFA modal navigator),
-            // so the outcome screen's default CLOSE_MODAL dispatch has no effect here. Override its
-            // close handler to dismiss the RHP instead.
-            const closeRHP = () => {
-                allowNavigatingAway();
-                Navigation.closeRHPFlow();
-            };
-            if (reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.FLOW_OUTCOMES.TRANSACTION_DENIED) {
-                setDenyOutcomeScreen(<DeniedTransactionSuccessScreen onClose={closeRHP} />);
-                return;
-            }
-            const failureElement = reason ? authorizeTransactionConfig.failureScreens[reason] : undefined;
-            const failureWithCloseOverride = failureElement ? React.cloneElement(failureElement, {onClose: closeRHP}) : <DeniedTransactionServerFailureScreen onClose={closeRHP} />;
-            setDenyOutcomeScreen(failureWithCloseOverride);
-        });
+        const {reason, httpStatusCode, message} = await denyTransaction({transactionID}, accountID);
+        addBreadcrumb('Deny completed', {transactionID, reason, httpStatusCode, message});
+        // The deny outcome is rendered inside this RHP page (not inside the MFA modal navigator),
+        // so the outcome screen's default CLOSE_MODAL dispatch has no effect here. Override its
+        // close handler to dismiss the RHP instead.
+        const closeRHP = () => {
+            allowNavigatingAway();
+            Navigation.closeRHPFlow();
+        };
+        if (reason === CONST.MULTIFACTOR_AUTHENTICATION.REASON.FLOW_OUTCOMES.TRANSACTION_DENIED) {
+            setDenyOutcomeScreen(<DeniedTransactionSuccessScreen onClose={closeRHP} />);
+            return;
+        }
+        const failureElement = reason ? authorizeTransactionConfig.failureScreens[reason] : undefined;
+        const failureWithCloseOverride = failureElement ? React.cloneElement(failureElement, {onClose: closeRHP}) : <DeniedTransactionServerFailureScreen onClose={closeRHP} />;
+        setDenyOutcomeScreen(failureWithCloseOverride);
     };
 
     if (denyOutcomeScreen) {
@@ -169,7 +168,9 @@ function MultifactorAuthenticationScenarioAuthorizeTransactionPage({route}: Mult
                 >
                     <MultifactorAuthenticationAuthorizeTransactionActions.DenyButton
                         text={translate('multifactorAuthentication.reviewTransaction.deny')}
-                        onPress={onDenyTransaction}
+                        onPress={() => {
+                            onDenyTransaction();
+                        }}
                         sentryLabel={CONST.SENTRY_LABEL.MULTIFACTOR_AUTHENTICATION.AUTHORIZE_TRANSACTION_DENY}
                         style={styles.flex1}
                         isDisabled={isOffline}

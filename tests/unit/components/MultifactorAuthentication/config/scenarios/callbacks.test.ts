@@ -260,8 +260,11 @@ describe('MFA scenario callbacks through the finalize-outcome actor', () => {
         });
 
         it('denies the transaction on failure so it cannot be approved elsewhere', async () => {
+            // Given a transaction under review
+            // When its approval fails on this device
             const output = await runScenario(SCENARIO.AUTHORIZE_TRANSACTION, {error: createLocalMFAError(REASON.LOCAL_ERRORS.HSM.CANCELED, undefined), payload});
 
+            // Then it is denied for the account that started the flow, because a pending transaction could still be approved elsewhere
             expect(output).toEqual({callbackResponse: CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN});
             expect(fireAndForgetDenyTransaction).toHaveBeenCalledWith({transactionID: TRANSACTION_ID}, ACCOUNT_ID);
         });

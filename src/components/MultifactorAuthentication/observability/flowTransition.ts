@@ -123,7 +123,7 @@ function getStepResult(event: MfaMachineEvent): StepResult | undefined {
             reason: output.error.reason,
             httpStatusCode: output.error.httpStatusCode,
             source: output.error.source,
-            ...('hasClearedLocalKey' in output && {details: {hasClearedLocalKey: output.hasClearedLocalKey}}),
+            ...('isLocalKeyCleared' in output && {details: {isLocalKeyCleared: output.isLocalKeyCleared}}),
         };
     }
     if ('callbackError' in output && output.callbackError) {

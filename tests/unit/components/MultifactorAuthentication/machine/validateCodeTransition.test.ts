@@ -275,6 +275,7 @@ describe('MFA validate code and registration decision', () => {
     });
 
     it('ends the current flow with an error when the credentials check rejects', async () => {
+        // Given a device whose stored credentials can't be read
         const machine = mfaMachine.provide({
             actors: {
                 validateDevice: fromPromise<MFAResult, ValidateDeviceInput>(() => Promise.resolve({success: true})),
@@ -283,10 +284,12 @@ describe('MFA validate code and registration decision', () => {
         });
         const actor = createActor(machine);
 
+        // When a flow starts
         actor.start();
         actor.send(createInitEvent());
         await waitForBatchedUpdates();
 
+        // Then it ends with a failure that names the check, because a flow that only hung there would leave the user with no way on
         const result = actor.getSnapshot();
         expect(result.matches({[MFA_STATE.OPEN]: {[MFA_STATE.FLOW]: {[MFA_STATE.OUTCOME]: MFA_STATE.FAILURE}}})).toBe(true);
         expect(result.context.error?.reason).toBe(REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION);

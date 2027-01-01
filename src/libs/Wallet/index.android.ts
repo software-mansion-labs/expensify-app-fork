@@ -55,6 +55,7 @@ function createPaymentCredentialsHandler(card: Card, walletData: AndroidWalletDa
                 ...(isTokenRequestorIDSupported ? {tokenRequestorID: tokenRequestorId} : {}),
                 ...targetDeviceIDs,
                 ...(walletProvisioningToken ? {walletProvisioningToken} : {}),
+                signal,
             });
             if (signal?.aborted) {
                 throw new Error('Wallet attempt canceled');
@@ -138,6 +139,7 @@ async function handleAddCardToWallet(card: Card, cardHolderName: string, _cardDe
 
     // Google reports a failed credentials request as its own failure, so the backend one is kept here to be thrown instead.
     let backendFailure: WalletProvisioningError | undefined;
+    let lastRequestID: string | undefined;
 
     // After a cancel the request fails because the flow was left, so its failure isn't the reason the flow ended.
     const getBackendFailure = () => (signal?.aborted ? undefined : backendFailure);
@@ -146,10 +148,14 @@ async function handleAddCardToWallet(card: Card, cardHolderName: string, _cardDe
         status = await addCardToGoogleWallet(googleCardData, async (request) => {
             // Google can ask again after a failure, and only the last request says why the attempt failed.
             backendFailure = undefined;
+            lastRequestID = request.requestId;
             try {
                 return await answerCredentialsRequest(request);
             } catch (error) {
-                backendFailure = error instanceof WalletProvisioningError ? error : undefined;
+                // Google stops waiting for a slow request, which can still fail after a newer one was answered.
+                if (request.requestId === lastRequestID) {
+                    backendFailure = error instanceof WalletProvisioningError ? error : undefined;
+                }
                 throw error;
             }
         });

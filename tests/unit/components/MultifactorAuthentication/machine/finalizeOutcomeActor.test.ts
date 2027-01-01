@@ -41,6 +41,7 @@ describe('finalizeOutcome actor', () => {
     });
 
     it('derives the callback input from the scenario response and forwards the payload unchanged', async () => {
+        // Given a scenario response with a field the callback doesn't take
         const callback = jest.fn().mockResolvedValue(CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN);
         const input = buildInput({
             callback,
@@ -48,8 +49,10 @@ describe('finalizeOutcome actor', () => {
             payload: {transactionID: 'txn-1'},
         });
 
+        // When the outcome is finalized
         const snapshot = await runFinalizeOutcomeActor(input);
 
+        // Then the callback gets only the fields of its contract and the payload as it was, because the scenario decides from them what to show
         expect(callback).toHaveBeenCalledWith(
             true,
             {httpStatusCode: 200, reason: REASON.FLOW_OUTCOMES.TRANSACTION_DENIED, body: {pin: '1234'}, isCancelConfirmed: false, accountID: ACCOUNT_ID},
@@ -59,12 +62,15 @@ describe('finalizeOutcome actor', () => {
     });
 
     it("carries the error's reason into the callback input but never its httpStatusCode, matching legacy", async () => {
+        // Given a flow that failed with both a reason and an HTTP status
         const callback = jest.fn().mockResolvedValue(CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN);
         const failureError = createMFAErrorFromApiResponse(404, REASON.LOCAL_ERRORS.HSM.CANCELED, 'Finalize actor spec failure');
         const input = buildInput({callback, scenarioResponse: undefined, error: failureError});
 
+        // When the outcome is finalized
         await runFinalizeOutcomeActor(input);
 
+        // Then the callback gets only the reason.
         // `httpStatusCode` is undefined here (not `failureError.httpStatusCode`) - odd but deliberate
         // parity with legacy, which never fell back to the error's HTTP status for this field.
         expect(callback).toHaveBeenCalledWith(false, {httpStatusCode: undefined, reason: failureError.reason, body: undefined, isCancelConfirmed: false, accountID: ACCOUNT_ID}, undefined);
@@ -89,10 +95,13 @@ describe('finalizeOutcome actor', () => {
     });
 
     it('falls back to SHOW_OUTCOME_SCREEN and does not reject when the callback throws', async () => {
+        // Given a scenario whose callback throws
         const input = buildInput({callback: jest.fn().mockRejectedValue(new Error('callback exploded'))});
 
+        // When the outcome is finalized
         const snapshot = await runFinalizeOutcomeActor(input);
 
+        // Then the outcome screen still shows, because a broken callback must not leave the user without a result
         expect(snapshot.status).toBe('done');
         expect(snapshot.output).toMatchObject({callbackResponse: CALLBACK_RESPONSE.SHOW_OUTCOME_SCREEN});
     });

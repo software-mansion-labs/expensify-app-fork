@@ -193,7 +193,7 @@ type AuthorizeInput = {
 /** The authorization actor's result. A success carries the signed challenge and the authentication method the ceremony signed it with. */
 type AuthorizeOutput = MFAResult<{signedChallenge: SignedChallenge; authenticationMethod: AuthTypeInfo}> & {
     /** Set only when the failure called for clearing the local key, and false when that didn't work. Only the flow telemetry reads it. */
-    hasClearedLocalKey?: boolean;
+    isLocalKeyCleared?: boolean;
 };
 
 /** Input the machine passes to the scenario-action actor: the runner bound at INIT and the ceremony's result. */

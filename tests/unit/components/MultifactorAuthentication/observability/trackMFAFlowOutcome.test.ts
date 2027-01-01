@@ -97,8 +97,11 @@ describe('trackMFAFlowOutcome', () => {
     });
 
     it('reports the scenario response status, reason and message but never its body', () => {
+        // Given a scenario response whose body holds the card's PIN and number
+        // When the outcome is reported
         trackMFAFlowOutcome(buildContext({scenarioResponse: REFUSED_RESPONSE_WITH_BODY}));
 
+        // Then the log explains the response without its body, because card secrets must not leave the app
         expect(mockLogInfo).toHaveBeenCalledWith(
             '[MFA] MFA Flow Success',
             true,
@@ -109,8 +112,11 @@ describe('trackMFAFlowOutcome', () => {
     });
 
     it('never sends the response body to Sentry on the error path', () => {
+        // Given a flow that failed although its response body holds card secrets
+        // When the outcome is reported
         trackMFAFlowOutcome(buildContext({error: createLocalMFAError(REASON.LOCAL_ERRORS.UNHANDLED_EXCEPTION, 'reveal blew up')}));
 
+        // Then it reaches both Sentry and the logs without any card secret, because both keep what they receive
         expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
         expect(mockLogWarn).toHaveBeenCalledTimes(1);
         expect(everythingReported()).not.toContain(SECRET_BODY.pin);

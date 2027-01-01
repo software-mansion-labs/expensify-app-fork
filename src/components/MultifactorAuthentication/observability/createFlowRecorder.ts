@@ -58,12 +58,12 @@ function reportRecorderFailure(error: unknown) {
 
 /** Returns a reporter that logs only its first failure, because a broken Sentry fails on every step of the flow. */
 function createFailureReporter(): FlowRecord['reportFailure'] {
-    let hasReported = false;
+    let isReported = false;
     return (error) => {
-        if (hasReported) {
+        if (isReported) {
             return;
         }
-        hasReported = true;
+        isReported = true;
         reportRecorderFailure(error);
     };
 }
@@ -256,7 +256,12 @@ function createFlowRecorder() {
                 // The machine learns the network status only after INIT, so the start reads it from the source.
                 isOfflineAtStart = getIsOffline();
                 flow = createFlowRecord(event);
-                trackMFAFlowStart({scenario: flow.scenarioName, isOffline: isOfflineAtStart, registrationState: flow.startState});
+                try {
+                    trackMFAFlowStart({scenario: flow.scenarioName, isOffline: isOfflineAtStart, registrationState: flow.startState});
+                } catch (error) {
+                    // Reported here, so that a lost start line doesn't also cost the history its first step.
+                    flow.reportFailure(error);
+                }
             }
             if (!flow) {
                 return;

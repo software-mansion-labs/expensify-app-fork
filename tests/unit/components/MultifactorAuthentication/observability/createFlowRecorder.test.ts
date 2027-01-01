@@ -383,10 +383,10 @@ describe('createFlowRecorder', () => {
 
             // When signing fails on an unusable key, which the actor then deletes
             const error = createLocalMFAError(REASON.LOCAL_ERRORS.HSM.KEY_NOT_FOUND, undefined);
-            sendAll([createActorDoneEvent('authorize', {success: false, error, hasClearedLocalKey: true})]);
+            sendAll([createActorDoneEvent('authorize', {success: false, error, isLocalKeyCleared: true})]);
 
             // Then the breadcrumb of that step says so, because nothing else explains why the key is gone
-            expect(getBreadcrumbs().at(-1)).toMatchObject({level: 'error', from: MFA_STATE.SIGNING_CHALLENGE, reason: error.reason, hasClearedLocalKey: true});
+            expect(getBreadcrumbs().at(-1)).toMatchObject({level: 'error', from: MFA_STATE.SIGNING_CHALLENGE, reason: error.reason, isLocalKeyCleared: true});
 
             actor.stop();
         });
@@ -1178,6 +1178,24 @@ describe('createFlowRecorder', () => {
 
             // Then it gets its own line, so the number of affected flows stays visible
             expect(getLogLines(/telemetry failed/)).toHaveLength(2);
+
+            actor.stop();
+        });
+
+        it('still records the first step when the start line throws', async () => {
+            // Given a logger that fails on the start line only
+            mockLog.info.mockImplementationOnce(() => {
+                throw new Error('Log is down');
+            });
+
+            // When the flow fails in its first step
+            const error = createLocalMFAError(REASON.LOCAL_ERRORS.AUTHENTICATION_TYPE_NOT_SUPPORTED, undefined);
+            const {actor} = startRecordedFlow([createInitEvent(), createActorDoneEvent('validateDevice', {success: false, error})]);
+            await waitForBatchedUpdates();
+
+            // Then the outcome and the breadcrumb name that step, because the lost line says nothing about where the flow was
+            expect(getOutcomes().map(({data}) => data)).toEqual([expect.objectContaining({endedInStep: MFA_STATE.VALIDATING_DEVICE})]);
+            expect(getBreadcrumbs().at(0)).toMatchObject({from: MFA_STATE.VALIDATING_DEVICE, reason: error.reason});
 
             actor.stop();
         });

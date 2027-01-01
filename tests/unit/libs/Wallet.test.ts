@@ -650,6 +650,31 @@ describe('Android Unified Push Provisioning', () => {
             expect(mockRequest.mock.calls.at(2)?.[1]).toHaveProperty('walletProvisioningToken', walletProvisioningToken);
             expect(result).toEqual(credentials);
         });
+
+        it('does not retry the Google OPC request after the attempt is aborted', async () => {
+            // Given a token from the verified call, and a user who cancels while the request that gets no answer is in flight
+            const controller = new AbortController();
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...androidPayloadWithToken}));
+            const handlerPromise = new Promise<NonNullable<Parameters<typeof addCardToGoogleWallet>[1]>>((resolve) => {
+                mockGoogle.mockImplementationOnce((_cardData, handler) => {
+                    resolve(handler);
+                    return new Promise(() => {});
+                });
+            });
+            addAndroid(card, 'Jane', 'Card', {authentication, signal: controller.signal, isUnifiedPushProvisioningEnabled: true});
+            const handler = await handlerPromise;
+            mockRequest.mockImplementationOnce(async () => {
+                controller.abort();
+                return undefined;
+            });
+
+            // When Google asks for the Google OPC
+            const pending = handler(credentialsRequest);
+
+            // Then the token isn't sent again, because nobody waits for the credentials anymore
+            await expect(pending).rejects.toBeInstanceOf(WalletProvisioningError);
+            expect(mockRequest).toHaveBeenCalledTimes(2);
+        });
     });
 
     describe('when the backend fails the credentials request', () => {
@@ -762,6 +787,32 @@ describe('Android Unified Push Provisioning', () => {
             const result = await addAndroid(card, 'Jane', 'Card', options);
 
             // Then the wallet is the one that failed, because the backend did give it the credentials
+            expect(result).toBe('error');
+        });
+
+        it('ignores a failure of an earlier credentials request that arrives after a later one succeeded', async () => {
+            // Given a verified UK/EU attempt where Google gives up on a slow request, asks again and gets the credentials
+            let answerFirstRequest: (response: APIResponse) => void = () => {};
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...payloadWithToken}));
+            mockRequest.mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        answerFirstRequest = resolve;
+                    }),
+            );
+            mockRequest.mockResolvedValueOnce(createMock<APIResponse>({jsonCode: 200, ...credentials}));
+            mockGoogle.mockImplementationOnce(async (_cardData, handler) => {
+                const firstAnswer = handler({...credentialsRequest, requestId: 'first'}).catch(() => undefined);
+                await handler({...credentialsRequest, requestId: 'second'});
+                answerFirstRequest(createMock<APIResponse>(backendFailure));
+                await firstAnswer;
+                return 'error';
+            });
+
+            // When the first request is refused only then, and Google still ends with an error
+            const result = await addAndroid(card, 'Jane', 'Card', options);
+
+            // Then the wallet is the one that failed, because the late refusal is about a request it no longer waited for
             expect(result).toBe('error');
         });
 

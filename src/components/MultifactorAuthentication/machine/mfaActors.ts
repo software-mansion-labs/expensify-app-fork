@@ -96,8 +96,8 @@ const authorizeActor = fromPromise<AuthorizeOutput, AuthorizeInput>(async ({inpu
 
     const authResult = await authorize({accountID: input.accountID, challenge, signal});
     if (!authResult.success && !signal.aborted && CONST.MULTIFACTOR_AUTHENTICATION.CREDENTIAL_FAILURES_REQUIRING_LOCAL_DELETION.has(authResult.error.reason)) {
-        const hasClearedLocalKey = await deleteLocalCredentials(input.accountID, signal);
-        return {...authResult, hasClearedLocalKey};
+        const isLocalKeyCleared = await deleteLocalCredentials(input.accountID, signal);
+        return {...authResult, isLocalKeyCleared};
     }
     return authResult;
 });

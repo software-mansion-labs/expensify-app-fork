@@ -535,24 +535,30 @@ describe('biometrics operations (web)', () => {
         });
 
         it('clears the local passkey list for the account', async () => {
+            // Given an account with a passkey stored on this device
             await Onyx.set(getPasskeyOnyxKey(String(ACCOUNT_ID)), [{id: LOCAL_PASSKEY_ID, type: CONST.PASSKEY_CREDENTIAL_TYPE}]);
 
+            // When its local credentials are deleted
             await expect(deleteLocalCredentials(ACCOUNT_ID)).resolves.toBe(true);
 
+            // Then the list is empty, so the next flow registers a new passkey instead of using one the server rejected
             await waitForBatchedUpdates();
             const storedCredentials = await getOnyxValue(getPasskeyOnyxKey(String(ACCOUNT_ID)));
             expect(storedCredentials ?? []).toEqual([]);
         });
 
         it('keeps the local passkey list when the flow was already cancelled', async () => {
+            // Given a stored passkey and a flow that was already canceled
             const credentials = [{id: LOCAL_PASSKEY_ID, type: CONST.PASSKEY_CREDENTIAL_TYPE}];
             await Onyx.set(getPasskeyOnyxKey(String(ACCOUNT_ID)), credentials);
             const controller = new AbortController();
             controller.abort();
 
+            // When the cleanup of that flow runs
             await expect(deleteLocalCredentials(ACCOUNT_ID, controller.signal)).resolves.toBe(false);
             await waitForBatchedUpdates();
 
+            // Then the passkey stays, because a canceled flow must not change what the device can sign in with
             expect(await getOnyxValue(getPasskeyOnyxKey(String(ACCOUNT_ID)))).toEqual(credentials);
         });
 
